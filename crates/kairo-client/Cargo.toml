@@ -1,0 +1,30 @@
+[package]
+name = "kairo-client"
+description = "Threaded Remote Play client: session orchestration, CTRL/stream threads, input feedback"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kairo-core = { workspace = true }
+kairo-crypto = { workspace = true }
+kairo-protocol = { workspace = true }
+base64 = { workspace = true }
+crossbeam-channel = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ureq = { workspace = true }
+rustls = { workspace = true }
+tungstenite = { workspace = true }
+
+[dev-dependencies]
+kairo-mock = { path = "../kairo-mock" }
+kairo-media = { workspace = true }
+env_logger = "0.11"
+serde_json = { workspace = true }
+ureq = { workspace = true }
+rustls = { workspace = true }
+tungstenite = { workspace = true }

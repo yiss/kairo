@@ -1,0 +1,8 @@
+PS5 Button Icons and Controls - Zacksly
+Licensed under CC BY 3.0 - https://zacksly.itch.io
+Source: https://zacksly.itch.io/ps5-button-icons-and-controls
+
+Modifications: the white outline button SVGs (L1, L2, R1, R2, D-pad, Triangle, Square,
+Circle, Cross) were edited to add translucent glass fills; D-pad active-direction SVGs
+were extracted from the pack's D-Pad Up/Down/Left/Right variants; the analog stick ring
+and knob SVGs were derived from the pack's Left Stick circles (letter glyph removed).

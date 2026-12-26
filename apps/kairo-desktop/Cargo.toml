@@ -1,0 +1,19 @@
+[package]
+name = "kairo-desktop"
+description = "Cross-platform GPUI desktop client for PlayStation Remote Play"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "kairo-desktop"
+path = "src/main.rs"
+
+[dependencies]
+kairo-gpui = { workspace = true }
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
+env_logger = "0.11"
+log = { workspace = true }

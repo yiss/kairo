@@ -1,0 +1,17 @@
+[package]
+name = "kairo-mock"
+description = "In-process mock PS4 console speaking the Remote Play protocol (for tests and demos)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kairo-core = { workspace = true }
+kairo-crypto = { workspace = true }
+kairo-protocol = { workspace = true }
+kairo-media = { workspace = true }
+base64 = { workspace = true }
+log = { workspace = true }
+openh264 = { workspace = true }

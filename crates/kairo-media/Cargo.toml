@@ -1,0 +1,25 @@
+[package]
+name = "kairo-media"
+description = "Video/audio decoding and colour conversion for Remote Play streams"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["openh264"]
+# Software H.264 decoding via Cisco OpenH264 (built from source).
+openh264 = ["dep:openh264"]
+# FFmpeg decoder backend: H.264 + H.265/HEVC and hardware acceleration
+# (VAAPI / D3D11VA / VideoToolbox) when available.
+ffmpeg = ["dep:ffmpeg-next"]
+
+[dependencies]
+kairo-core = { workspace = true }
+openh264 = { workspace = true, optional = true }
+fast_image_resize = { workspace = true }
+opus1 = { workspace = true }
+cpal = { workspace = true }
+log = { workspace = true }
+ffmpeg-next = { workspace = true, optional = true }

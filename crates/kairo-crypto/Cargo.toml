@@ -1,0 +1,21 @@
+[package]
+name = "kairo-crypto"
+description = "Cryptography and erasure coding for the PlayStation Remote Play protocol (RP crypt, GK crypt, ECDH, FEC)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kairo-core = { workspace = true }
+aes = { workspace = true }
+aes-gcm = { workspace = true }
+cfb-mode = { workspace = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+k256 = { workspace = true }
+rand = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }

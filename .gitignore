@@ -1,0 +1,9 @@
+target/
+**/*.rs.bk
+*.h264
+*.opus
+*.pcap
+.DS_Store
+/kairo.toml
+/psn.json
+/kairo.json

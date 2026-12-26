@@ -1,0 +1,16 @@
+[package]
+name = "kairo-protocol"
+description = "Wire protocol for PlayStation Remote Play: discovery, HTTP session setup, CTRL, Takion and media packet handling"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kairo-core = { workspace = true }
+kairo-crypto = { workspace = true }
+base64 = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
