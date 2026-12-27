@@ -133,18 +133,18 @@ Play over the internet through PSN hole punching and SCE RUDP:
 # 1. Log in via the PSN OAuth redirect URL; saves tokens, DUID and account id
 kairo psn-login --save psn.json --open
 
-# 2. Register the console locally once using the account id from psn.json
-kairo register 192.168.1.50 --pin <8-digit code on console> \
-    --account-id "<Account-ID printed by psn-login>" --save kairo.json
-
-# 3. List consoles linked to your PSN account
+# 2. List consoles linked to your PSN account
 kairo psn-devices --config psn.json
 
-# 4. Stream over PSN
-kairo stream --config kairo.json --psn-config psn.json --decode
-kairo stream --config kairo.json --psn-config psn.json --duid <console-duid>
-kairo stream --config kairo.json --psn-config psn.json --psn-console "Living Room"
+# 3. Stream over PSN — Kairo auto-registers the console over the punched RUDP
+#    channel and receives fresh console keys, so no local kairo.json is needed
+kairo stream --psn-config psn.json --decode
+kairo stream --psn-config psn.json --duid <console-duid> --decode
+kairo stream --psn-config psn.json --psn-console "Living Room" --decode
 ```
+
+> [!NOTE]
+> If PSN auto-registration is blocked (for example a 4-digit console PIN on your PSN account), register the console locally once with the 8-digit PIN and pass `--config kairo.json` alongside `--psn-config psn.json`.
 
 The client opens the PSN push-notification WebSocket, creates and starts a remote play session, discovers its public UDP address via UPnP IGD or STUN (with NAT allocation probing and port guessing), exchanges OFFER/ACCEPT candidates, punches control and data holes with 88-byte pairing packets, runs registration/session-init/CTRL over RUDP (including the console login PIN), then runs Senkusha and the Takion stream over the punched data socket. Set `KAIRO_PSN_FORCE_PORT_GUESSING=1` for port-rewriting NATs.
 

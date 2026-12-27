@@ -621,6 +621,10 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
             parse_hex16(m, "morning")?,
             Target::Ps4_10,
         ),
+        // PSN remote play auto-registers over the punched RUDP channel and
+        // receives fresh console keys in the registration response, so no
+        // local kairo.json / regist keys are required.
+        (None, None, None) if psn_mode => ([0u8; 16], [0u8; 16], Target::Ps5_1),
         _ => return Err("stream needs --config, or both --regist-key and --morning".into()),
     };
     if let Some(t) = &args.target {
