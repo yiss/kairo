@@ -6,25 +6,33 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufWriter, IsTerminal, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use kairo_client::{
     AudioEvent, ConnectConfig, Credentials, Event, ProbeResult, Session, VideoEvent,
 };
-use kairo_core::{Codec, Target, VideoProfile};
+use kairo_core::{Button, Codec, ControllerState, Target, VideoProfile};
+use kairo_media::{FrameGenMode, OutputMode, OutputResolution, ScaleFilter};
 use kairo_protocol::discovery;
 use kairo_protocol::regist::RegistIdentity;
-use kairo_protocol::session::{application_reason_string, SessionOutcome};
+use kairo_protocol::session::{SessionOutcome, application_reason_string};
 
 #[derive(Parser)]
-#[command(name = "kairo", version, about = "PlayStation Remote Play command-line client")]
+#[command(
+    name = "kairo",
+    version,
+    about = "PlayStation Remote Play command-line client"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Commands {
     /// Discover PS4/PS5 consoles on the local network via UDP broadcast.
     Discover {
@@ -178,6 +186,18 @@ enum Commands {
         /// Select a PSN console by name substring or index from the device list.
         #[arg(long)]
         psn_console: Option<String>,
+        /// Send a short PS-button press/release sequence after connecting.
+        #[arg(long, hide = true)]
+        input_test: bool,
+        /// Forward a physical gamepad (gilrs) to the console while streaming.
+        #[arg(long)]
+        gamepad: bool,
+        /// Presentation output resolution for decoded frames: native, 1080p, 1440p, 4k.
+        #[arg(long, default_value = "native")]
+        output: String,
+        /// Frame generation mode for 120 Hz presentation: off, blend, motion.
+        #[arg(long, default_value = "off")]
+        framegen: String,
     },
 }
 
@@ -193,28 +213,102 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Discover { timeout, ps5, json } => cmd_discover(timeout, ps5, json),
-        Commands::Wakeup { host, credential, config, ps5 } => cmd_wakeup(&host, credential, config, ps5),
-        Commands::Register { host, pin, account_id, online_id, target, save } => {
-            cmd_register(&host, &pin, account_id, online_id, &target, save)
-        }
-        Commands::Probe { host, config, regist_key, target } => cmd_probe(&host, config, regist_key, target),
-        Commands::PsnLogin { save, config, open, redirect } => cmd_psn_login(save, config, open, redirect),
-        Commands::PsnDevices { config, console_type } => cmd_psn_devices(config, &console_type),
+        Commands::Wakeup {
+            host,
+            credential,
+            config,
+            ps5,
+        } => cmd_wakeup(&host, credential, config, ps5),
+        Commands::Register {
+            host,
+            pin,
+            account_id,
+            online_id,
+            target,
+            save,
+        } => cmd_register(&host, &pin, account_id, online_id, &target, save),
+        Commands::Probe {
+            host,
+            config,
+            regist_key,
+            target,
+        } => cmd_probe(&host, config, regist_key, target),
+        Commands::PsnLogin {
+            save,
+            config,
+            open,
+            redirect,
+        } => cmd_psn_login(save, config, open, redirect),
+        Commands::PsnDevices {
+            config,
+            console_type,
+        } => cmd_psn_devices(config, &console_type),
         Commands::MockConsole { pin, frames } => cmd_mock_console(&pin, frames),
         Commands::Stream {
-            host, config, regist_key, morning, target, resolution, fps, bitrate, codec, pin, duration,
-            max_frames, decode, dump, stats_interval, no_dualsense, no_keyboard, psn_config, duid, psn_console,
+            host,
+            config,
+            regist_key,
+            morning,
+            target,
+            resolution,
+            fps,
+            bitrate,
+            codec,
+            pin,
+            duration,
+            max_frames,
+            decode,
+            dump,
+            stats_interval,
+            no_dualsense,
+            no_keyboard,
+            psn_config,
+            duid,
+            psn_console,
+            input_test,
+            gamepad,
+            output,
+            framegen,
         } => cmd_stream(StreamArgs {
-            host, config, regist_key, morning, target, resolution, fps, bitrate, codec, pin, duration,
-            max_frames, decode, dump, stats_interval, no_dualsense, no_keyboard, psn_config, duid, psn_console,
+            host,
+            config,
+            regist_key,
+            morning,
+            target,
+            resolution,
+            fps,
+            bitrate,
+            codec,
+            pin,
+            duration,
+            max_frames,
+            decode,
+            dump,
+            stats_interval,
+            no_dualsense,
+            no_keyboard,
+            psn_config,
+            duid,
+            psn_console,
+            input_test,
+            gamepad,
+            output,
+            framegen,
         }),
     }
 }
 
 fn cmd_mock_console(pin: &str, frames: usize) -> Result<(), Box<dyn std::error::Error>> {
-    let cfg = kairo_mock::MockConfig { pin: pin.to_string(), frames, ..Default::default() };
+    let cfg = kairo_mock::MockConfig {
+        pin: pin.to_string(),
+        frames,
+        ..Default::default()
+    };
     println!("Starting mock PS4 console on TCP 9295 / UDP 9296 ...");
-    println!("  regist key: {}", kairo_crypto::hex_encode(&cfg.regist_key));
+    println!(
+        "  regist key: {}",
+        kairo_crypto::hex_encode(&cfg.regist_key)
+    );
     println!("  morning:    {}", kairo_crypto::hex_encode(&cfg.morning));
     println!("  PIN:        {}", cfg.pin);
     println!("Connect with:");
@@ -238,7 +332,9 @@ fn parse_target(s: &str) -> Result<Target, String> {
         "ps4-9" | "9" | "9.0" => Ok(Target::Ps4_9),
         "ps4-8" | "8" | "8.0" => Ok(Target::Ps4_8),
         "ps5" | "ps5-1" | "1" | "1.0" => Ok(Target::Ps5_1),
-        other => Err(format!("unknown target '{other}' (use ps4, ps5, ps4-8, ps4-9, ps4-10, ps5-1)")),
+        other => Err(format!(
+            "unknown target '{other}' (use ps4, ps5, ps4-8, ps4-9, ps4-10, ps5-1)"
+        )),
     }
 }
 
@@ -268,7 +364,10 @@ fn load_credentials(path: &PathBuf) -> Result<Credentials, Box<dyn std::error::E
 
 fn cmd_discover(timeout: u64, ps5: bool, json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut hosts: BTreeMap<String, discovery::DiscoveryHost> = BTreeMap::new();
-    eprintln!("Searching for {} consoles for {timeout}s ...", if ps5 { "PS5" } else { "PS4" });
+    eprintln!(
+        "Searching for {} consoles for {timeout}s ...",
+        if ps5 { "PS5" } else { "PS4" }
+    );
     discovery::discover_with(Duration::from_secs(timeout), ps5, |host| {
         let key = host
             .host_id
@@ -297,7 +396,9 @@ fn cmd_discover(timeout: u64, ps5: bool, json: bool) -> Result<(), Box<dyn std::
             .collect();
         println!("{}", serde_json::to_string_pretty(&arr)?);
     } else if hosts.is_empty() {
-        println!("No consoles found. (Consoles must be on the same LAN and have Remote Play enabled.)");
+        println!(
+            "No consoles found. (Consoles must be on the same LAN and have Remote Play enabled.)"
+        );
     } else {
         for h in hosts.values() {
             println!(
@@ -310,7 +411,11 @@ fn cmd_discover(timeout: u64, ps5: bool, json: bool) -> Result<(), Box<dyn std::
                 h.host_id.clone().unwrap_or_default()
             );
             if let Some(app) = &h.running_app_name {
-                println!("    running: {} ({})", app, h.running_app_titleid.clone().unwrap_or_default());
+                println!(
+                    "    running: {} ({})",
+                    app,
+                    h.running_app_titleid.clone().unwrap_or_default()
+                );
             }
         }
     }
@@ -337,7 +442,9 @@ fn cmd_wakeup(
             }
         }
         None => {
-            let creds = creds.as_ref().ok_or("wakeup needs --credential or --config")?;
+            let creds = creds
+                .as_ref()
+                .ok_or("wakeup needs --credential or --config")?;
             ps5 = creds.target.is_ps5();
             creds.wakeup_credential()
         }
@@ -363,7 +470,11 @@ fn cmd_register(
             let decoded = base64::engine::general_purpose::STANDARD
                 .decode(b64.trim())
                 .map_err(|_| "account id must be valid base64")?;
-            Some(decoded.try_into().map_err(|_| "account id must decode to exactly 8 bytes")?)
+            Some(
+                decoded
+                    .try_into()
+                    .map_err(|_| "account id must decode to exactly 8 bytes")?,
+            )
         }
         None => None,
     };
@@ -377,9 +488,18 @@ fn cmd_register(
     let registered = kairo_client::register(host, target, pin, identity)?;
     println!("Registration successful!");
     println!("  target:      {}", target_name(registered.target));
-    println!("  regist key:  {}", kairo_crypto::hex_encode(&registered.rp_regist_key));
-    println!("  rp key:      {}", kairo_crypto::hex_encode(&registered.rp_key));
-    println!("  console MAC: {}", kairo_crypto::hex_encode(&registered.server_mac));
+    println!(
+        "  regist key:  {}",
+        kairo_crypto::hex_encode(&registered.rp_regist_key)
+    );
+    println!(
+        "  rp key:      {}",
+        kairo_crypto::hex_encode(&registered.rp_key)
+    );
+    println!(
+        "  console MAC: {}",
+        kairo_crypto::hex_encode(&registered.server_mac)
+    );
     if let Some(nick) = &registered.server_nickname {
         println!("  nickname:    {nick}");
     }
@@ -427,14 +547,24 @@ fn cmd_probe(
 fn print_probe_result(result: &ProbeResult) {
     match &result.outcome {
         SessionOutcome::Accepted { .. } => {
-            println!("Session accepted by {} console (target {}).", if result.target.is_ps5() { "PS5" } else { "PS4" }, target_name(result.target));
+            println!(
+                "Session accepted by {} console (target {}).",
+                if result.target.is_ps5() { "PS5" } else { "PS4" },
+                target_name(result.target)
+            );
             println!("The console is ready for Remote Play.");
         }
         SessionOutcome::VersionMismatch { target, rp_version } => {
-            println!("RP-Version mismatch: console reports {rp_version} (target {})", target_name(*target));
+            println!(
+                "RP-Version mismatch: console reports {rp_version} (target {})",
+                target_name(*target)
+            );
         }
         SessionOutcome::Rejected { reason, message } => {
-            println!("Session rejected: {message} ({reason:#x}; {})", application_reason_string(*reason));
+            println!(
+                "Session rejected: {message} ({reason:#x}; {})",
+                application_reason_string(*reason)
+            );
         }
     }
 }
@@ -447,12 +577,17 @@ fn parse_psn_console_type(s: &str) -> Result<kairo_client::psn::PsnConsoleType, 
     }
 }
 
-fn load_psn_credentials(path: &PathBuf) -> Result<kairo_client::psn::PsnCredentials, Box<dyn std::error::Error>> {
+fn load_psn_credentials(
+    path: &PathBuf,
+) -> Result<kairo_client::psn::PsnCredentials, Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string(path)?;
     Ok(serde_json::from_str(&text)?)
 }
 
-fn save_psn_credentials(path: &PathBuf, creds: &kairo_client::psn::PsnCredentials) -> Result<(), Box<dyn std::error::Error>> {
+fn save_psn_credentials(
+    path: &PathBuf,
+    creds: &kairo_client::psn::PsnCredentials,
+) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(path, serde_json::to_string_pretty(creds)?)?;
     Ok(())
 }
@@ -483,7 +618,9 @@ fn cmd_psn_login(
     // Reuse the DUID from an existing psn.json so the OAuth token is bound to
     // the same client device.
     let existing_path = config.as_ref().unwrap_or(&save);
-    let existing = std::fs::read_to_string(existing_path).ok().and_then(|t| serde_json::from_str::<kairo_client::psn::PsnCredentials>(&t).ok());
+    let existing = std::fs::read_to_string(existing_path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<kairo_client::psn::PsnCredentials>(&t).ok());
     let duid = match existing {
         Some(c) if !c.duid.is_empty() => c.duid,
         _ => kairo_client::psn::generate_client_duid()?,
@@ -521,15 +658,22 @@ fn cmd_psn_login(
     println!("  1. Register the console locally with the 8-digit PIN shown under");
     println!("     PS5: Settings -> System -> Remote Play -> Link Device");
     println!("     PS4: Settings -> Remote Play Connection Settings -> Add Device");
-    println!("     kairo register <console-ip> --pin <8 digits> --account-id {} --save kairo.json", creds.account_id);
+    println!(
+        "     kairo register <console-ip> --pin <8 digits> --account-id {} --save kairo.json",
+        creds.account_id
+    );
     println!("  2. Connect over the internet with:");
     println!("     kairo psn-devices --config {}", save.display());
-    println!("     kairo stream --config kairo.json --psn-config {} --duid <console-duid> --decode", save.display());
+    println!(
+        "     kairo stream --config kairo.json --psn-config {} --duid <console-duid> --decode",
+        save.display()
+    );
     Ok(())
 }
 
 fn cmd_psn_devices(config: PathBuf, console_type: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let console_type = parse_psn_console_type(console_type).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+    let console_type = parse_psn_console_type(console_type)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
     let creds = load_psn_credentials(&config)?;
     let mut client = kairo_client::psn::PsnClient::new(creds);
     client.refresh_if_needed();
@@ -538,14 +682,22 @@ fn cmd_psn_devices(config: PathBuf, console_type: &str) -> Result<(), Box<dyn st
         println!("No consoles found for this PSN account.");
         return Ok(());
     }
-    println!("{} console(s) for PSN account {}:", devices.len(), client.creds.account_id);
+    println!(
+        "{} console(s) for PSN account {}:",
+        devices.len(),
+        client.creds.account_id
+    );
     for (i, d) in devices.iter().enumerate() {
         println!(
             "  [{}] {}  duid={}  remotePlay={}",
             i,
             d.name,
             d.duid,
-            if d.remote_play_enabled { "enabled" } else { "disabled" }
+            if d.remote_play_enabled {
+                "enabled"
+            } else {
+                "disabled"
+            }
         );
     }
     // Persist a refreshed token if needed.
@@ -574,6 +726,10 @@ struct StreamArgs {
     psn_config: Option<PathBuf>,
     duid: Option<String>,
     psn_console: Option<String>,
+    input_test: bool,
+    gamepad: bool,
+    output: String,
+    framegen: String,
 }
 
 fn resolution_preset(name: &str) -> Result<(u32, u32, u32), String> {
@@ -582,7 +738,9 @@ fn resolution_preset(name: &str) -> Result<(u32, u32, u32), String> {
         "540p" => Ok((960, 540, 6000)),
         "720p" => Ok((1280, 720, 10000)),
         "1080p" => Ok((1920, 1080, 15000)),
-        other => Err(format!("unknown resolution '{other}' (use 360p, 540p, 720p, 1080p)")),
+        other => Err(format!(
+            "unknown resolution '{other}' (use 360p, 540p, 720p, 1080p)"
+        )),
     }
 }
 
@@ -603,6 +761,7 @@ fn prompt_pin(incorrect: bool) -> Result<String, Box<dyn std::error::Error>> {
 }
 
 fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let _ = args.no_keyboard; // kept for CLI compatibility; protocol keyboard is always off
     let creds = match &args.config {
         Some(path) => Some(load_credentials(path)?),
         None => None,
@@ -631,8 +790,8 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
         target = parse_target(t).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
     }
 
-    let (width, height, default_bitrate) =
-        resolution_preset(&args.resolution).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+    let (width, height, default_bitrate) = resolution_preset(&args.resolution)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
     let codec = match args.codec.to_ascii_lowercase().as_str() {
         "h264" | "avc" => Codec::H264,
         "h265" | "hevc" => Codec::H265,
@@ -646,6 +805,21 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
         bitrate: args.bitrate.unwrap_or(default_bitrate),
         codec,
     };
+    let output_resolution = match args.output.to_ascii_lowercase().as_str() {
+        "native" | "source" => OutputResolution::Native,
+        "1080p" | "hd" => OutputResolution::Hd1080,
+        "1440p" | "qhd" => OutputResolution::Qhd1440,
+        "4k" | "2160p" | "uhd" => OutputResolution::Uhd4k,
+        other => {
+            return Err(format!("unknown output '{other}' (use native, 1080p, 1440p, 4k)").into());
+        }
+    };
+    let framegen_mode = FrameGenMode::parse(&args.framegen).ok_or_else(|| {
+        format!(
+            "unknown framegen '{}' (use off, blend, motion)",
+            args.framegen
+        )
+    })?;
 
     let cfg = ConnectConfig {
         host: host.clone(),
@@ -654,7 +828,11 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
         morning,
         video_profile: profile,
         enable_dualsense: target.is_ps5() && !args.no_dualsense,
-        enable_keyboard: !args.no_keyboard,
+        // CTRL 0x0d (KEYBOARD_ENABLE) makes the PS5 treat it as an early
+        // switch-to-stream request and crash Remote Play (0x80108b15), so the
+        // protocol-level keyboard channel is always disabled. Local keyboard
+        // and gamepad input use feedback packets instead.
+        enable_keyboard: false,
         enable_idr_on_fec_failure: true,
         mtu: 1454,
         rtt_ms: 1,
@@ -682,13 +860,22 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
                         if let Ok(idx) = sel.parse::<usize>() {
                             devices.get(idx).cloned()
                         } else {
-                            devices.iter().find(|d| d.name.to_lowercase().contains(&sel.to_lowercase())).cloned()
+                            devices
+                                .iter()
+                                .find(|d| d.name.to_lowercase().contains(&sel.to_lowercase()))
+                                .cloned()
                         }
                     }
-                    None => devices.iter().find(|d| d.remote_play_enabled).cloned().or_else(|| devices.first().cloned()),
+                    None => devices
+                        .iter()
+                        .find(|d| d.remote_play_enabled)
+                        .cloned()
+                        .or_else(|| devices.first().cloned()),
                 };
                 let Some(dev) = selected else {
-                    return Err("no matching console in the PSN device list (use --duid <duid>)".into());
+                    return Err(
+                        "no matching console in the PSN device list (use --duid <duid>)".into(),
+                    );
                 };
                 println!("Selected PSN console: {} ({})", dev.name, dev.duid);
                 dev.duid
@@ -727,6 +914,38 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
 
     let session = Session::connect(cfg)?;
 
+    let gamepad_stop = Arc::new(AtomicBool::new(false));
+    let mut gamepad_monitor: Option<Arc<kairo_client::gamepad::GamepadMonitor>> = None;
+    if args.gamepad {
+        let monitor = Arc::new(kairo_client::gamepad::GamepadMonitor::start());
+        gamepad_monitor = Some(Arc::clone(&monitor));
+        let cmd_tx = session.commands().clone();
+        let stop = Arc::clone(&gamepad_stop);
+        let monitor_thread = Arc::clone(&monitor);
+        let _ = std::thread::Builder::new()
+            .name("kairo-cli-gamepad".into())
+            .spawn(move || {
+                let mut last = ControllerState::idle();
+                let mut was_connected = false;
+                while !stop.load(Ordering::SeqCst) {
+                    let snap = monitor_thread.snapshot();
+                    if snap.connected != was_connected {
+                        was_connected = snap.connected;
+                        if was_connected {
+                            println!("Gamepad connected: {}", snap.name);
+                        } else {
+                            println!("Gamepad disconnected");
+                        }
+                    }
+                    if snap.state != last {
+                        last = snap.state.clone();
+                        let _ = cmd_tx.send(kairo_client::Command::ControllerState(last.clone()));
+                    }
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+            });
+    }
+
     let mut dump_writer = match &args.dump {
         Some(path) => Some(BufWriter::new(File::create(path)?)),
         None => None,
@@ -754,11 +973,46 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut decode_errors: u64 = 0;
     let mut decode_time = Duration::ZERO;
     let mut last_frame_size = (0u32, 0u32);
+    let mut presented_size = (0u32, 0u32);
+    let mut generated_frames: u64 = 0;
+    let mut framegen_time = Duration::ZERO;
+    let mut upscale_time = Duration::ZERO;
+    let mut upscaler = kairo_media::Upscaler::new(OutputMode {
+        resolution: output_resolution,
+        filter: ScaleFilter::Lanczos3,
+        framegen: framegen_mode,
+    });
+    let mut framegen = kairo_media::FrameGenerator::new(framegen_mode);
+    let mut prev_frame: Option<kairo_media::VideoFrame> = None;
+    let mut gpu_time = Duration::ZERO;
+    #[cfg(target_os = "macos")]
+    let mut gpu_active = false;
+    #[cfg(not(target_os = "macos"))]
+    let gpu_active = false;
+    #[cfg(target_os = "macos")]
+    let mut gpu_processor = if args.decode
+        && (output_resolution != OutputResolution::Native || framegen_mode.is_enabled())
+        && std::env::var("KAIRO_GPU").map(|v| v != "0").unwrap_or(true)
+    {
+        match kairo_media::MetalVideoProcessor::new() {
+            Ok(processor) => {
+                eprintln!("GPU pipeline: Metal ({})", processor.device_name());
+                gpu_active = true;
+                Some(processor)
+            }
+            Err(e) => {
+                eprintln!("warning: Metal GPU pipeline unavailable ({e}); using CPU path");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut pin_attempts = 0u32;
     let mut stopping = false;
+    let mut input_test_stage = 0u8;
 
-    loop {
-        let Some(event) = session.recv() else { break };
+    while let Some(event) = session.recv() {
         match event {
             Event::PinRequest { incorrect } => {
                 if stopping {
@@ -787,7 +1041,11 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("Sending PIN ...");
                 session.send_pin(pin);
             }
-            Event::Connected { session_id, video_profiles, audio_header } => {
+            Event::Connected {
+                session_id,
+                video_profiles,
+                audio_header,
+            } => {
                 connected_at = Some(Instant::now());
                 last_stats = Instant::now();
                 println!("Connected! session id: {session_id}");
@@ -795,15 +1053,26 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
                     "  video profiles: {}",
                     video_profiles
                         .iter()
-                        .map(|p| format!("{}x{} ({} byte header)", p.width, p.height, p.header.len()))
+                        .map(|p| format!(
+                            "{}x{} ({} byte header)",
+                            p.width,
+                            p.height,
+                            p.header.len()
+                        ))
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
                 println!(
                     "  audio: {} ch, {} bit, {} Hz, frame size {}",
-                    audio_header.channels, audio_header.bits, audio_header.rate, audio_header.frame_size
+                    audio_header.channels,
+                    audio_header.bits,
+                    audio_header.rate,
+                    audio_header.frame_size
                 );
-                match kairo_media::audio::AudioDecoder::new(audio_header.rate, audio_header.channels) {
+                match kairo_media::audio::AudioDecoder::new(
+                    audio_header.rate,
+                    audio_header.channels,
+                ) {
                     Ok(d) => audio_decoder = Some(d),
                     Err(e) => eprintln!("warning: Opus decoder unavailable: {e}"),
                 }
@@ -817,8 +1086,14 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::Video(v) => match v {
-                VideoEvent::ProfileSwitched { profile_index, header } => {
-                    println!("Video profile switched to #{profile_index} ({} byte SPS/PPS header)", header.len());
+                VideoEvent::ProfileSwitched {
+                    profile_index,
+                    header,
+                } => {
+                    println!(
+                        "Video profile switched to #{profile_index} ({} byte SPS/PPS header)",
+                        header.len()
+                    );
                     if let Some(w) = dump_writer.as_mut() {
                         w.write_all(&header)?;
                     }
@@ -827,7 +1102,12 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
                         let _ = d.decode(&header);
                     }
                 }
-                VideoEvent::Frame { frame_index, data, fec_recovered: recovered, frames_lost: lost } => {
+                VideoEvent::Frame {
+                    frame_index,
+                    data,
+                    fec_recovered: recovered,
+                    frames_lost: lost,
+                } => {
                     frames += 1;
                     interval_frames += 1;
                     frame_bytes += data.len() as u64;
@@ -845,6 +1125,60 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
                             Ok(Some(frame)) => {
                                 decoded_frames += 1;
                                 last_frame_size = (frame.width, frame.height);
+                                let mut used_gpu = false;
+                                #[cfg(target_os = "macos")]
+                                if let Some(processor) = gpu_processor.as_mut() {
+                                    let mode = OutputMode {
+                                        resolution: output_resolution,
+                                        filter: ScaleFilter::Lanczos3,
+                                        framegen: framegen_mode,
+                                    };
+                                    let t_gpu = Instant::now();
+                                    match processor.process(&frame, mode) {
+                                        Ok(frames) => {
+                                            gpu_time += t_gpu.elapsed();
+                                            for presented in frames {
+                                                if presented.generated {
+                                                    generated_frames += 1;
+                                                }
+                                                presented_size =
+                                                    (presented.width, presented.height);
+                                            }
+                                            used_gpu = true;
+                                        }
+                                        Err(e) => {
+                                            eprintln!(
+                                                "GPU process error: {e}; falling back to CPU"
+                                            );
+                                            gpu_processor = None;
+                                            gpu_active = false;
+                                        }
+                                    }
+                                }
+                                if !used_gpu {
+                                    if framegen_mode.is_enabled()
+                                        && let Some(prev) = prev_frame.as_ref()
+                                    {
+                                        let t_fg = Instant::now();
+                                        if let Ok(Some(mid)) = framegen.generate(prev, &frame) {
+                                            framegen_time += t_fg.elapsed();
+                                            generated_frames += 1;
+                                            let t_up = Instant::now();
+                                            let _ = upscaler.upscale(&mid);
+                                            upscale_time += t_up.elapsed();
+                                        }
+                                    }
+                                    let t_up = Instant::now();
+                                    let presented = upscaler.upscale(&frame);
+                                    upscale_time += t_up.elapsed();
+                                    presented_size = match presented {
+                                        Some(Ok(p)) => (p.width, p.height),
+                                        _ => last_frame_size,
+                                    };
+                                    if framegen_mode.is_enabled() {
+                                        prev_frame = Some(frame);
+                                    }
+                                }
                             }
                             Ok(None) => {}
                             Err(e) => {
@@ -875,7 +1209,8 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
                         match dec.decode_vec(&data) {
                             Ok(pcm) => {
                                 audio_decoded_packets += 1;
-                                audio_decoded_samples += (pcm.len() / dec.channels() as usize) as u64;
+                                audio_decoded_samples +=
+                                    (pcm.len() / dec.channels() as usize) as u64;
                                 for s in &pcm {
                                     audio_peak = audio_peak.max(s.abs());
                                 }
@@ -893,6 +1228,16 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
             Event::Haptics { .. } => {}
             Event::Rumble { left, right, .. } => {
                 log::debug!("rumble left={left} right={right}");
+                if let Some(monitor) = &gamepad_monitor {
+                    monitor.set_rumble(left, right);
+                }
+            }
+            Event::TriggerEffects(effects) => {
+                log::debug!(
+                    "adaptive trigger effects: left type {:#x} right type {:#x}",
+                    effects.type_left,
+                    effects.type_right
+                );
             }
             Event::ConnectionQuality(q) => {
                 println!(
@@ -910,7 +1255,32 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(start) = connected_at {
             let now = Instant::now();
             let elapsed_total = now.duration_since(start);
-            if !stopping && args.duration > 0 && elapsed_total >= Duration::from_secs(args.duration) {
+            if args.input_test && !stopping {
+                let secs = elapsed_total.as_secs_f64();
+                if input_test_stage == 0 && secs >= 2.0 {
+                    let mut state = ControllerState::idle();
+                    state.set_pressed(Button::Ps, true);
+                    session.set_controller_state(state);
+                    println!("input-test: PS pressed");
+                    input_test_stage = 1;
+                } else if input_test_stage == 1 && secs >= 2.4 {
+                    session.set_controller_state(ControllerState::idle());
+                    println!("input-test: PS released");
+                    input_test_stage = 2;
+                } else if input_test_stage == 2 && secs >= 5.0 {
+                    let mut state = ControllerState::idle();
+                    state.set_pressed(Button::Ps, true);
+                    session.set_controller_state(state);
+                    println!("input-test: PS pressed (2)");
+                    input_test_stage = 3;
+                } else if input_test_stage == 3 && secs >= 5.4 {
+                    session.set_controller_state(ControllerState::idle());
+                    println!("input-test: PS released (2)");
+                    input_test_stage = 4;
+                }
+            }
+            if !stopping && args.duration > 0 && elapsed_total >= Duration::from_secs(args.duration)
+            {
                 stopping = true;
                 session.stop();
             }
@@ -940,6 +1310,38 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
                         ", decoded={} err={} avg={:.2}ms {}x{}",
                         decoded_frames, decode_errors, avg_ms, last_frame_size.0, last_frame_size.1
                     ));
+                    if output_resolution != OutputResolution::Native || framegen_mode.is_enabled() {
+                        let avg_up = if decoded_frames > 0 {
+                            upscale_time.as_secs_f64() * 1000.0 / decoded_frames as f64
+                        } else {
+                            0.0
+                        };
+                        let avg_fg = if generated_frames > 0 {
+                            framegen_time.as_secs_f64() * 1000.0 / generated_frames as f64
+                        } else {
+                            0.0
+                        };
+                        if gpu_active {
+                            let avg_gpu = if decoded_frames > 0 {
+                                gpu_time.as_secs_f64() * 1000.0 / decoded_frames as f64
+                            } else {
+                                0.0
+                            };
+                            line.push_str(&format!(
+                                ", out={}x{} gen={} gpu={:.2}ms",
+                                presented_size.0, presented_size.1, generated_frames, avg_gpu
+                            ));
+                        } else {
+                            line.push_str(&format!(
+                                ", out={}x{} gen={} fg={:.2}ms up={:.2}ms",
+                                presented_size.0,
+                                presented_size.1,
+                                generated_frames,
+                                avg_fg,
+                                avg_up
+                            ));
+                        }
+                    }
                 }
                 println!("{line}");
                 last_stats = now;
@@ -952,18 +1354,31 @@ fn cmd_stream(args: StreamArgs) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(w) = dump_writer.as_mut() {
         w.flush()?;
     }
+    gamepad_stop.store(true, Ordering::SeqCst);
+    if let Some(monitor) = &gamepad_monitor {
+        monitor.set_rumble(0, 0);
+    }
     println!("--- summary ---");
-    println!("frames received: {frames} ({:.2} MiB)", frame_bytes as f64 / (1024.0 * 1024.0));
-    println!("frames lost: {frames_lost}, FEC recovered frames: {fec_recovered}, FEC failures: {fec_failures}");
+    println!(
+        "frames received: {frames} ({:.2} MiB)",
+        frame_bytes as f64 / (1024.0 * 1024.0)
+    );
+    println!(
+        "frames lost: {frames_lost}, FEC recovered frames: {fec_recovered}, FEC failures: {fec_failures}"
+    );
     println!("corrupt-frame reports: {corrupt_reports}, IDR requests: {idr_requests}");
-    println!("audio frames: {audio_frames} (concealed {audio_concealed}), decoded: {audio_decoded_packets} packets / {audio_decoded_samples} samples per channel, peak {audio_peak}");
+    println!(
+        "audio frames: {audio_frames} (concealed {audio_concealed}), decoded: {audio_decoded_packets} packets / {audio_decoded_samples} samples per channel, peak {audio_peak}"
+    );
     if args.decode {
         let avg_ms = if decoded_frames > 0 {
             decode_time.as_secs_f64() * 1000.0 / decoded_frames as f64
         } else {
             0.0
         };
-        println!("decoded frames: {decoded_frames}, decode errors: {decode_errors}, avg decode: {avg_ms:.2} ms");
+        println!(
+            "decoded frames: {decoded_frames}, decode errors: {decode_errors}, avg decode: {avg_ms:.2} ms"
+        );
     }
     if let Some(start) = connected_at {
         let total = start.elapsed().as_secs_f64();

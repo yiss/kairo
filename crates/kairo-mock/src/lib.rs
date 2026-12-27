@@ -18,11 +18,9 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use kairo_core::{AudioHeader, Target};
-use kairo_crypto::gkcrypt::{GkCrypt, KeyState, GKCRYPT_BLOCK_SIZE};
+use kairo_crypto::gkcrypt::{GKCRYPT_BLOCK_SIZE, GkCrypt, KeyState};
 use kairo_crypto::{Ecdh, Rpcrypt};
-use kairo_protocol::takion::{
-    self, PacketType, chunk_type,
-};
+use kairo_protocol::takion::{self, PacketType, chunk_type};
 use kairo_protocol::tkproto::{self, Encoder};
 
 /// Configuration of the mock console.
@@ -105,7 +103,11 @@ impl MockConsole {
                     log::warn!("mock senkusha thread ended: {e}");
                 }
             })?;
-        Ok(Self { config, stop, threads: vec![tcp, udp, disc, senkusha] })
+        Ok(Self {
+            config,
+            stop,
+            threads: vec![tcp, udp, disc, senkusha],
+        })
     }
 
     /// Stop the mock console and wait for its threads.
@@ -123,7 +125,11 @@ impl Drop for MockConsole {
     }
 }
 
-fn accept_timeout(listener: &TcpListener, stop: &AtomicBool, timeout: Duration) -> Option<TcpStream> {
+fn accept_timeout(
+    listener: &TcpListener,
+    stop: &AtomicBool,
+    timeout: Duration,
+) -> Option<TcpStream> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline && !stop.load(Ordering::SeqCst) {
         match listener.accept() {
@@ -191,7 +197,8 @@ fn tcp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
         .map(|k| k == config.regist_key[..k.len()].to_vec())
         .unwrap_or(false);
     if !key_matches {
-        let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nRP-Application-Reason: 0x80108b09\r\n\r\n");
+        let _ = stream
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nRP-Application-Reason: 0x80108b09\r\n\r\n");
         return Ok(());
     }
     let nonce = [0x5au8; 16];
@@ -212,11 +219,17 @@ fn tcp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
         Some(r) => r,
         None => return Ok(()),
     };
-    let rpcrypt = Rpcrypt::init_auth(config.target, &nonce, &config.morning).map_err(|_| std::io::Error::other("rpcrypt init"))?;
+    let rpcrypt = Rpcrypt::init_auth(config.target, &nonce, &config.morning)
+        .map_err(|_| std::io::Error::other("rpcrypt init"))?;
     // Verify the RP-Auth header (RPCrypt counter 0) decrypts to the regist key.
     let auth_ok = header_value(&request, "RP-Auth")
         .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
-        .map(|enc| rpcrypt.decrypt(0, &enc).map(|d| d == config.regist_key).unwrap_or(false))
+        .map(|enc| {
+            rpcrypt
+                .decrypt(0, &enc)
+                .map(|d| d == config.regist_key)
+                .unwrap_or(false)
+        })
         .unwrap_or(false);
     if !auth_ok {
         log::warn!(target: "mock", "CTRL handshake: bad RP-Auth");
@@ -305,21 +318,23 @@ fn send_ctrl(
     stream.write_all(&bytes)
 }
 
-
 fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     let sock = UdpSocket::bind(("0.0.0.0", 9296))?;
     sock.set_read_timeout(Some(Duration::from_millis(50)))?;
     let mut buf = vec![0u8; 4096];
     // Same fixed nonce as the session request above.
     let nonce = [0x5au8; 16];
-    let rpcrypt = Rpcrypt::init_auth(config.target, &nonce, &config.morning).map_err(|_| std::io::Error::other("rpcrypt init"))?;
+    let rpcrypt = Rpcrypt::init_auth(config.target, &nonce, &config.morning)
+        .map_err(|_| std::io::Error::other("rpcrypt init"))?;
 
     // ---- Takion handshake --------------------------------------------
     let (client_addr, client_tag) = loop {
         if stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+        let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+            continue;
+        };
         if n < 21 || buf[0] & 0xf != PacketType::Control as u8 || buf[13] != chunk_type::INIT {
             continue;
         }
@@ -331,7 +346,8 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     let cookie = [0x42u8; 32];
     let mut ack = vec![0u8; 1 + 16 + 0x30];
     ack[0] = PacketType::Control as u8;
-    takion::write_message_header(&mut ack[1..], client_tag, 0, chunk_type::INIT_ACK, 0, 0x30).unwrap();
+    takion::write_message_header(&mut ack[1..], client_tag, 0, chunk_type::INIT_ACK, 0, 0x30)
+        .unwrap();
     {
         let pl = &mut ack[17..];
         pl[0..4].copy_from_slice(&server_tag.to_be_bytes());
@@ -348,7 +364,9 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
         if stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+        let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+            continue;
+        };
         if addr != client_addr || n < 17 {
             continue;
         }
@@ -362,7 +380,15 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     }
     let mut cookie_ack = vec![0u8; 1 + 16];
     cookie_ack[0] = PacketType::Control as u8;
-    takion::write_message_header(&mut cookie_ack[1..], client_tag, 0, chunk_type::COOKIE_ACK, 0, 0).unwrap();
+    takion::write_message_header(
+        &mut cookie_ack[1..],
+        client_tag,
+        0,
+        chunk_type::COOKIE_ACK,
+        0,
+        0,
+    )
+    .unwrap();
     sock.send_to(&cookie_ack, client_addr)?;
     log::info!(target: "mock", "Takion handshake done with {client_addr}");
 
@@ -376,7 +402,9 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     let mut big: Option<tkproto::Message> = None;
     let deadline = Instant::now() + Duration::from_secs(10);
     while big.is_none() && Instant::now() < deadline && !stop.load(Ordering::SeqCst) {
-        let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+        let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+            continue;
+        };
         if addr != client_addr || n < 17 {
             continue;
         }
@@ -394,13 +422,18 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
         log::debug!(target: "mock", "BIG wait: chunk_type {:#x} flags {:#x} payload {}", msg.chunk_type, msg.chunk_flags, msg.payload_size);
         if msg.chunk_type == chunk_type::DATA {
             let payload = msg.payload(&buf[1..n]);
-            let Ok(dm) = takion_parse_data(payload) else { continue };
+            let Ok(dm) = takion_parse_data(payload) else {
+                continue;
+            };
             if dm.data_type != takion::data_type::PROTOBUF {
                 continue;
             }
             big_buf.extend_from_slice(dm.data);
             if msg.chunk_flags & 1 != 0 {
-                big = Some(tkproto::decode_message(&big_buf).map_err(|_| std::io::Error::other("decode BIG"))?);
+                big = Some(
+                    tkproto::decode_message(&big_buf)
+                        .map_err(|_| std::io::Error::other("decode BIG"))?,
+                );
             }
         }
     }
@@ -411,29 +444,58 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
 
     // ---- Parse BIG, derive ECDH secret, send BANG ---------------------
     // Re-decode the accumulated bytes manually to get the BIG fields.
-    let big_fields = tkproto::parse_fields(&big_buf).map_err(|_| std::io::Error::other("parse BIG"))?;
-    let big_payload = tkproto::field(&big_fields, 2).and_then(|v| v.as_bytes()).ok_or_else(|| std::io::Error::other("BIG payload"))?;
-    let big_fields = tkproto::parse_fields(big_payload).map_err(|_| std::io::Error::other("parse BIG payload"))?;
-    let session_key = tkproto::field(&big_fields, 2).and_then(|v| v.as_str()).unwrap_or("");
-    let launch_spec_b64 = tkproto::field(&big_fields, 3).and_then(|v| v.as_str()).unwrap_or("");
-    let client_pub = tkproto::field(&big_fields, 5).and_then(|v| v.as_bytes()).unwrap_or(&[]);
-    let client_sig = tkproto::field(&big_fields, 6).and_then(|v| v.as_bytes()).unwrap_or(&[]);
+    let big_fields =
+        tkproto::parse_fields(&big_buf).map_err(|_| std::io::Error::other("parse BIG"))?;
+    let big_payload = tkproto::field(&big_fields, 2)
+        .and_then(|v| v.as_bytes())
+        .ok_or_else(|| std::io::Error::other("BIG payload"))?;
+    let big_fields = tkproto::parse_fields(big_payload)
+        .map_err(|_| std::io::Error::other("parse BIG payload"))?;
+    let session_key = tkproto::field(&big_fields, 2)
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let launch_spec_b64 = tkproto::field(&big_fields, 3)
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let client_pub = tkproto::field(&big_fields, 5)
+        .and_then(|v| v.as_bytes())
+        .unwrap_or(&[]);
+    let client_sig = tkproto::field(&big_fields, 6)
+        .and_then(|v| v.as_bytes())
+        .unwrap_or(&[]);
     if session_key != config.session_id {
         log::warn!(target: "mock", "BIG session key mismatch: {session_key}");
     }
-    // The launch spec field is the RPCrypt-encrypted JSON; decrypting it
-    // with counter 0 recovers the JSON plaintext.
-    let enc = base64::engine::general_purpose::STANDARD.decode(launch_spec_b64).unwrap_or_default();
-    let json = rpcrypt.decrypt(0, &enc).map_err(|_| std::io::Error::other("launchspec decrypt"))?;
-    let json_text = String::from_utf8_lossy(&json).trim_end_matches('\0').to_string();
+    // The launch spec field is encrypted like chiaki-ng: the client encrypts
+    // a zero buffer with counter 0 and XORs the JSON plaintext into the
+    // keystream. Encrypting zeros recovers that keystream; XORing it back
+    // recovers the JSON plaintext.
+    let enc = base64::engine::general_purpose::STANDARD
+        .decode(launch_spec_b64)
+        .unwrap_or_default();
+    let keystream = rpcrypt
+        .encrypt(0, &vec![0u8; enc.len()])
+        .map_err(|_| std::io::Error::other("launchspec decrypt"))?;
+    let json: Vec<u8> = enc
+        .iter()
+        .zip(keystream.iter())
+        .map(|(a, b)| a ^ b)
+        .collect();
+    let json_text = String::from_utf8_lossy(&json)
+        .trim_end_matches('\0')
+        .to_string();
     log::info!(target: "mock", "BIG launch spec: {}", json_text.chars().take(120).collect::<String>());
     let hk_b64 = json_text
         .split("\"handshakeKey\":\"")
         .nth(1)
         .and_then(|rest| rest.split('"').next())
         .ok_or_else(|| std::io::Error::other("handshakeKey missing"))?;
-    let hk_vec = base64::engine::general_purpose::STANDARD.decode(hk_b64).unwrap_or_default();
-    let hk: [u8; 16] = hk_vec.try_into().map_err(|_| std::io::Error::other("handshakeKey size"))?;
+    let hk_vec = base64::engine::general_purpose::STANDARD
+        .decode(hk_b64)
+        .unwrap_or_default();
+    let hk: [u8; 16] = hk_vec
+        .try_into()
+        .map_err(|_| std::io::Error::other("handshakeKey size"))?;
 
     let ecdh = Ecdh::generate();
     let secret = ecdh
@@ -451,7 +513,17 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     let mut bang_msg = Encoder::new();
     bang_msg.varint_field(1, 1);
     bang_msg.message_field(3, bang.bytes());
-    mock_send_data(&sock, client_addr, client_tag, &mut seq_num_local, &mut key_pos_to_client, &mut gk_to_client, 1, 1, bang_msg.bytes())?;
+    mock_send_data(
+        &sock,
+        client_addr,
+        client_tag,
+        &mut seq_num_local,
+        &mut key_pos_to_client,
+        &mut gk_to_client,
+        1,
+        1,
+        bang_msg.bytes(),
+    )?;
     log::info!(target: "mock", "BANG sent");
 
     // From now on both directions are encrypted.
@@ -482,7 +554,17 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     let mut streaminfo_msg = Encoder::new();
     streaminfo_msg.varint_field(1, tkproto::msg_type::STREAMINFO as u64);
     streaminfo_msg.message_field(15, streaminfo.bytes());
-    mock_send_data(&sock, client_addr, client_tag, &mut seq_num_local, &mut key_pos_to_client, &mut gk_to_client, 1, 1, streaminfo_msg.bytes())?;
+    mock_send_data(
+        &sock,
+        client_addr,
+        client_tag,
+        &mut seq_num_local,
+        &mut key_pos_to_client,
+        &mut gk_to_client,
+        1,
+        1,
+        streaminfo_msg.bytes(),
+    )?;
     log::info!(target: "mock", "STREAMINFO sent ({} bytes header, {} frames)", profile_header.len(), frames.len());
 
     // ---- Receive client acknowledgements, then send video -------------
@@ -490,7 +572,9 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     let mut client_packets_bad = 0usize;
     let mut_until = Instant::now() + Duration::from_millis(250);
     while Instant::now() < mut_until && !stop.load(Ordering::SeqCst) {
-        let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+        let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+            continue;
+        };
         if addr != client_addr || n == 0 {
             continue;
         }
@@ -506,7 +590,17 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
 
     let mut packet_index: u16 = 0;
     let mut frame_index: u16 = 1;
-    let total_frames = if config.frames == 0 { usize::MAX } else { config.frames };
+    let mut audio_frame_index: u16 = 1;
+    let mut audio_sent: usize = 0;
+    let mut audio_accum: f64 = 0.0;
+    // Continuous 440 Hz stereo tone (10 ms Opus frames), looped for the
+    // lifetime of the mock stream so desktop demos have audible audio.
+    let opus_frames = kairo_media::audio::encode_test_tone(440.0, 120, 480, 2).unwrap_or_default();
+    let total_frames = if config.frames == 0 {
+        usize::MAX
+    } else {
+        config.frames
+    };
     for i in 0..total_frames {
         if stop.load(Ordering::SeqCst) {
             return Ok(());
@@ -520,46 +614,78 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
         let key_pos = key_pos_to_client;
         key_pos_to_client += takion::key_pos_advance(plaintext.len());
         let mut encrypted = plaintext.clone();
-        gk_to_client.as_mut().unwrap().encrypt(key_pos + GKCRYPT_BLOCK_SIZE as u64, &mut encrypted).map_err(|_| std::io::Error::other("encrypt"))?;
+        gk_to_client
+            .as_mut()
+            .unwrap()
+            .encrypt(key_pos + GKCRYPT_BLOCK_SIZE as u64, &mut encrypted)
+            .map_err(|_| std::io::Error::other("encrypt"))?;
 
         let mut pkt = build_av_packet_v9(packet_index, frame_index, 0, 1, 0, key_pos, &encrypted);
-        takion::packet_mac(gk_to_client.as_mut(), &mut pkt, key_pos).map_err(|_| std::io::Error::other("mac"))?;
+        takion::packet_mac(gk_to_client.as_mut(), &mut pkt, key_pos)
+            .map_err(|_| std::io::Error::other("mac"))?;
         sock.send_to(&pkt, client_addr)?;
         packet_index = packet_index.wrapping_add(1);
         frame_index = frame_index.wrapping_add(1);
+
+        // Interleave audio at ~1.6 frames per 16 ms video frame (10 ms each).
+        audio_accum += 0.016 * 100.0;
+        while audio_accum >= 1.0 && !opus_frames.is_empty() {
+            audio_accum -= 1.0;
+            let frame = &opus_frames[audio_sent % opus_frames.len()];
+            audio_sent += 1;
+            let key_pos = key_pos_to_client;
+            key_pos_to_client += takion::key_pos_advance(frame.len());
+            let mut encrypted = frame.clone();
+            gk_to_client
+                .as_mut()
+                .unwrap()
+                .encrypt(key_pos + GKCRYPT_BLOCK_SIZE as u64, &mut encrypted)
+                .map_err(|_| std::io::Error::other("encrypt"))?;
+            let mut pkt = build_av_packet_v9_audio(
+                packet_index,
+                audio_frame_index,
+                frame.len() as u8,
+                1,
+                0,
+                key_pos,
+                &encrypted,
+            );
+            takion::packet_mac(gk_to_client.as_mut(), &mut pkt, key_pos)
+                .map_err(|_| std::io::Error::other("mac"))?;
+            sock.send_to(&pkt, client_addr)?;
+            packet_index = packet_index.wrapping_add(1);
+            audio_frame_index = audio_frame_index.wrapping_add(1);
+        }
         std::thread::sleep(Duration::from_millis(16));
     }
     log::info!(target: "mock", "finished sending video frames");
-
-    // Send a few real Opus frames (a 440 Hz stereo tone, 10 ms each) so the
-    // audio receiver, jitter buffer and Opus decoder are exercised too.
-    let opus_frames = kairo_media::audio::encode_test_tone(440.0, 6, 480, 2).unwrap_or_default();
-    for (idx, frame) in opus_frames.iter().enumerate() {
-        let frame_index = (idx + 1) as u16;
-        let key_pos = key_pos_to_client;
-        key_pos_to_client += takion::key_pos_advance(frame.len());
-        let mut encrypted = frame.clone();
-        gk_to_client.as_mut().unwrap().encrypt(key_pos + GKCRYPT_BLOCK_SIZE as u64, &mut encrypted).map_err(|_| std::io::Error::other("encrypt"))?;
-        let mut pkt = build_av_packet_v9_audio(packet_index, frame_index, frame.len() as u8, 1, 0, key_pos, &encrypted);
-        takion::packet_mac(gk_to_client.as_mut(), &mut pkt, key_pos).map_err(|_| std::io::Error::other("mac"))?;
-        sock.send_to(&pkt, client_addr)?;
-        packet_index = packet_index.wrapping_add(1);
-        std::thread::sleep(Duration::from_millis(5));
-    }
 
     // Let the client consume the frames, answering any DATA packets it
     // sends (acks/heartbeats) with MAC verification.
     let deadline = Instant::now() + Duration::from_millis(300);
     while Instant::now() < deadline && !stop.load(Ordering::SeqCst) {
-        let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+        let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+            continue;
+        };
         if addr == client_addr && n > 0 {
-            let _ = takion::verify_packet_mac(Some(&mut gk_from_client), &mut key_state, &mut buf[..n]);
+            let _ =
+                takion::verify_packet_mac(Some(&mut gk_from_client), &mut key_state, &mut buf[..n]);
         }
     }
 
     // Disconnect politely.
     let disconnect = tkproto::encode_disconnect("Mock console shutting down");
-    let _ = mock_send_data(&sock, client_addr, client_tag, &mut seq_num_local, &mut key_pos_to_client, &mut gk_to_client, 1, 1, &disconnect);
+    let _ = mock_send_data(
+        &sock,
+        client_addr,
+        client_tag,
+        &mut seq_num_local,
+        &mut key_pos_to_client,
+        &mut gk_to_client,
+        1,
+        1,
+        &disconnect,
+    );
 
     // Stay alive (answering nothing) until stopped.
     while !stop.load(Ordering::SeqCst) {
@@ -570,7 +696,11 @@ fn udp_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<()> {
 
 // Small aliases so the mock reads clearly without importing every module
 // path twice.
-fn takion_parse(buf: &[u8], tag: u32, key_state: &mut KeyState) -> kairo_core::Result<takion::TakionMessage> {
+fn takion_parse(
+    buf: &[u8],
+    tag: u32,
+    key_state: &mut KeyState,
+) -> kairo_core::Result<takion::TakionMessage> {
     takion::parse_message(buf, tag, key_state)
 }
 fn takion_parse_data(payload: &[u8]) -> kairo_core::Result<takion::DataMessage<'_>> {
@@ -600,7 +730,8 @@ fn mock_send_data(
     *seq_num_local = seq.wrapping_add(1);
     let mut pkt = takion::build_message_data(client_tag, key_pos, flags, seq, channel, payload);
     if let Some(g) = gk.as_mut() {
-        takion::packet_mac(Some(g), &mut pkt, key_pos).map_err(|_| std::io::Error::other("packet mac"))?;
+        takion::packet_mac(Some(g), &mut pkt, key_pos)
+            .map_err(|_| std::io::Error::other("packet mac"))?;
     }
     sock.send_to(&pkt, addr)?;
     Ok(())
@@ -647,7 +778,11 @@ fn generate_h264_frames(width: usize, height: usize, count: usize) -> Vec<Vec<u8
     };
     let mut out = Vec::new();
     for i in 0..count {
-        let t = if count > 1 { i as f32 / count as f32 } else { 0.0 };
+        let t = if count > 1 {
+            i as f32 / count as f32
+        } else {
+            0.0
+        };
         let rgb = render_scene(width, height, t);
         let yuv = rgb_to_i420(&rgb, width, height);
         let buffer = YUVBuffer::from_vec(yuv, width, height);
@@ -667,7 +802,11 @@ fn generate_h264_frames(width: usize, height: usize, count: usize) -> Vec<Vec<u8
 
 fn lerp3(a: (f32, f32, f32), b: (f32, f32, f32), k: f32) -> (f32, f32, f32) {
     let k = k.clamp(0.0, 1.0);
-    (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k)
+    (
+        a.0 + (b.0 - a.0) * k,
+        a.1 + (b.1 - a.1) * k,
+        a.2 + (b.2 - a.2) * k,
+    )
 }
 
 fn mix3(a: (f32, f32, f32), b: (f32, f32, f32), k: f32) -> (f32, f32, f32) {
@@ -675,7 +814,9 @@ fn mix3(a: (f32, f32, f32), b: (f32, f32, f32), k: f32) -> (f32, f32, f32) {
 }
 
 fn hash01(x: u32, y: u32) -> f32 {
-    let mut h = x.wrapping_mul(374761393).wrapping_add(y.wrapping_mul(668265263));
+    let mut h = x
+        .wrapping_mul(374761393)
+        .wrapping_add(y.wrapping_mul(668265263));
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
     h ^= h >> 16;
     (h & 0xffff) as f32 / 65535.0
@@ -710,7 +851,11 @@ fn render_scene(w: usize, h: usize, t: f32) -> Vec<u8> {
                 }
             } else {
                 // Foreground: dark rolling ground.
-                lerp3((14.0, 20.0, 46.0), (5.0, 8.0, 20.0), ((fy - horizon) / (1.0 - horizon)).powf(0.8))
+                lerp3(
+                    (14.0, 20.0, 46.0),
+                    (5.0, 8.0, 20.0),
+                    ((fy - horizon) / (1.0 - horizon)).powf(0.8),
+                )
             };
 
             // ---- stars (upper sky only) ------------------------------------
@@ -724,7 +869,8 @@ fn render_scene(w: usize, h: usize, t: f32) -> Vec<u8> {
                     let py = (cy as f32 + hash01(cx + 5, cy + 29)) * cell * aspect;
                     let d = ((fx - px).powi(2) + ((fy - py) * aspect).powi(2)).sqrt();
                     let twinkle = 0.65 + 0.35 * (phase * 2.0 + rnd * 20.0).sin();
-                    let star = (1.0 - (d / 0.0028).min(1.0)) * twinkle * (1.0 - fy / (horizon * 0.55));
+                    let star =
+                        (1.0 - (d / 0.0028).min(1.0)) * twinkle * (1.0 - fy / (horizon * 0.55));
                     c = mix3(c, (235.0, 240.0, 255.0), star.clamp(0.0, 1.0) * 0.9);
                 }
             }
@@ -763,16 +909,22 @@ fn render_scene(w: usize, h: usize, t: f32) -> Vec<u8> {
             c = mix3(c, (58.0, 44.0, 96.0), cloud * 0.55);
 
             // ---- far mountains ---------------------------------------------
-            let far = horizon - 0.09 - 0.055 * (fx * 6.3 + 0.8).sin() - 0.028 * (fx * 15.7 + 1.9).sin() - 0.012 * (fx * 31.0).sin();
+            let far = horizon
+                - 0.09
+                - 0.055 * (fx * 6.3 + 0.8).sin()
+                - 0.028 * (fx * 15.7 + 1.9).sin()
+                - 0.012 * (fx * 31.0).sin();
             if fy > far {
                 let depth = ((fy - far) / 0.12).clamp(0.0, 1.0);
                 let base = lerp3((52.0, 42.0, 98.0), (34.0, 30.0, 76.0), depth);
                 // warm rim light on the ridge facing the sun
-                let rim = (1.0 - ((fy - far) / 0.006).min(1.0)) * (1.0 - (fx - sun_x).abs() * 2.2).clamp(0.0, 1.0);
+                let rim = (1.0 - ((fy - far) / 0.006).min(1.0))
+                    * (1.0 - (fx - sun_x).abs() * 2.2).clamp(0.0, 1.0);
                 c = mix3(base, (255.0, 150.0, 100.0), rim * 0.5);
             }
             // ---- near hills ------------------------------------------------
-            let near = horizon + 0.005 - 0.03 * (fx * 3.6 + 2.2).sin() - 0.014 * (fx * 9.0 + 0.4).sin();
+            let near =
+                horizon + 0.005 - 0.03 * (fx * 3.6 + 2.2).sin() - 0.014 * (fx * 9.0 + 0.4).sin();
             if fy > near {
                 let depth = ((fy - near) / 0.3).clamp(0.0, 1.0);
                 c = lerp3((16.0, 22.0, 54.0), (4.0, 7.0, 18.0), depth);
@@ -801,7 +953,11 @@ fn rgb_to_i420(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
     let c_size = (w / 2) * (h / 2);
     let mut out = vec![0u8; y_size + 2 * c_size];
     for i in 0..y_size {
-        let (r, g, b) = (rgb[i * 3] as f32, rgb[i * 3 + 1] as f32, rgb[i * 3 + 2] as f32);
+        let (r, g, b) = (
+            rgb[i * 3] as f32,
+            rgb[i * 3 + 1] as f32,
+            rgb[i * 3 + 2] as f32,
+        );
         out[i] = (16.0 + (65.481 * r + 128.553 * g + 24.966 * b) / 255.0).clamp(0.0, 255.0) as u8;
     }
     let (cw, ch) = (w / 2, h / 2);
@@ -843,7 +999,10 @@ fn sps_pps_from_annexb(data: &[u8]) -> Vec<u8> {
         }
         let nal_type = data[nal_off] & 0x1f;
         if nal_type == 7 || nal_type == 8 {
-            let end = starts.get(idx + 1).map(|&(off, _)| off).unwrap_or(data.len());
+            let end = starts
+                .get(idx + 1)
+                .map(|&(off, _)| off)
+                .unwrap_or(data.len());
             out.extend_from_slice(&data[sc_off..end]);
         }
     }
@@ -868,7 +1027,8 @@ fn build_av_packet_v9_audio(
     buf[0] = PacketType::Audio as u8;
     buf[1..3].copy_from_slice(&packet_index.to_be_bytes());
     buf[3..5].copy_from_slice(&frame_index.to_be_bytes());
-    let units_in_frame_fec = ((unit_size as u32) << 8) | ((fec_units as u32 & 0xf) << 4) | (source_units as u32 & 0xf);
+    let units_in_frame_fec =
+        ((unit_size as u32) << 8) | ((fec_units as u32 & 0xf) << 4) | (source_units as u32 & 0xf);
     let total = source_units + fec_units;
     let dword = (((total.wrapping_sub(1)) as u32 & 0xff) << 0x10) | units_in_frame_fec;
     buf[5..9].copy_from_slice(&dword.to_be_bytes());
@@ -900,7 +1060,9 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
             if stop.load(Ordering::SeqCst) {
                 return Ok(());
             }
-            let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+            let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+                continue;
+            };
             if n < 21 || buf[0] & 0xf != PacketType::Control as u8 || buf[13] != chunk_type::INIT {
                 continue;
             }
@@ -909,7 +1071,8 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
         };
         let mut ack = vec![0u8; 1 + 16 + 0x30];
         ack[0] = PacketType::Control as u8;
-        takion::write_message_header(&mut ack[1..], client_tag, 0, chunk_type::INIT_ACK, 0, 0x30).unwrap();
+        takion::write_message_header(&mut ack[1..], client_tag, 0, chunk_type::INIT_ACK, 0, 0x30)
+            .unwrap();
         {
             let pl = &mut ack[17..];
             pl[0..4].copy_from_slice(&server_tag.to_be_bytes());
@@ -923,7 +1086,9 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
 
         let mut got_cookie = false;
         while !got_cookie && !stop.load(Ordering::SeqCst) {
-            let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+            let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+                continue;
+            };
             if addr != client_addr || n < 17 {
                 continue;
             }
@@ -940,7 +1105,15 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
         }
         let mut cookie_ack = vec![0u8; 1 + 16];
         cookie_ack[0] = PacketType::Control as u8;
-        takion::write_message_header(&mut cookie_ack[1..], client_tag, 0, chunk_type::COOKIE_ACK, 0, 0).unwrap();
+        takion::write_message_header(
+            &mut cookie_ack[1..],
+            client_tag,
+            0,
+            chunk_type::COOKIE_ACK,
+            0,
+            0,
+        )
+        .unwrap();
         sock.send_to(&cookie_ack, client_addr)?;
         log::info!(target: "mock", "senkusha: Takion handshake done with {client_addr}");
 
@@ -950,7 +1123,9 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
         let mut key_pos = 0u64;
         let mut gk: Option<GkCrypt> = None;
         while !stop.load(Ordering::SeqCst) {
-            let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+            let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+                continue;
+            };
             if addr != client_addr || n == 0 {
                 continue;
             }
@@ -977,12 +1152,15 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
             };
             // Acknowledge every data message (echo and client-MTU commands
             // wait for this).
-            let data_ack = takion::build_message_data_ack(client_tag, 0, dm.seq_num, takion::TAKION_A_RWND);
+            let data_ack =
+                takion::build_message_data_ack(client_tag, 0, dm.seq_num, takion::TAKION_A_RWND);
             sock.send_to(&data_ack, client_addr)?;
             if dm.data_type != takion::data_type::PROTOBUF {
                 continue;
             }
-            let Ok(parsed) = tkproto::decode_message(dm.data) else { continue };
+            let Ok(parsed) = tkproto::decode_message(dm.data) else {
+                continue;
+            };
             match parsed {
                 tkproto::Message::TakionProtocolRequest { versions } => {
                     let version = versions.first().copied().unwrap_or(9);
@@ -990,10 +1168,17 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
                     inner.varint_field(1, version as u64);
                     let mut m = Encoder::new();
                     m.varint_field(1, tkproto::msg_type::TAKIONPROTOCOLREQUESTACK as u64);
-                    m.message_field(32, &inner.bytes());
+                    m.message_field(32, inner.bytes());
                     mock_send_data(
-                        &sock, client_addr, client_tag, &mut seq_num_local, &mut key_pos, &mut gk,
-                        1, 1, m.bytes(),
+                        &sock,
+                        client_addr,
+                        client_tag,
+                        &mut seq_num_local,
+                        &mut key_pos,
+                        &mut gk,
+                        1,
+                        1,
+                        m.bytes(),
                     )?;
                 }
                 tkproto::Message::Big => {
@@ -1007,8 +1192,15 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
                     m.varint_field(1, tkproto::msg_type::BANG as u64);
                     m.message_field(3, bang.bytes());
                     mock_send_data(
-                        &sock, client_addr, client_tag, &mut seq_num_local, &mut key_pos, &mut gk,
-                        1, 1, m.bytes(),
+                        &sock,
+                        client_addr,
+                        client_tag,
+                        &mut seq_num_local,
+                        &mut key_pos,
+                        &mut gk,
+                        1,
+                        1,
+                        m.bytes(),
                     )?;
                 }
                 tkproto::Message::Senkusha(sp) => match sp.command {
@@ -1032,10 +1224,22 @@ fn senkusha_main(_config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
                     }
                     tkproto::senkusha_command::CLIENT_MTU_COMMAND => {
                         if let Some(cmd) = sp.client_mtu_command {
-                            let reply = tkproto::encode_senkusha_client_mtu(cmd.id, cmd.mtu_req, cmd.state, cmd.mtu_down);
+                            let reply = tkproto::encode_senkusha_client_mtu(
+                                cmd.id,
+                                cmd.mtu_req,
+                                cmd.state,
+                                cmd.mtu_down,
+                            );
                             mock_send_data(
-                                &sock, client_addr, client_tag, &mut seq_num_local, &mut key_pos, &mut gk,
-                                1, 8, &reply,
+                                &sock,
+                                client_addr,
+                                client_tag,
+                                &mut seq_num_local,
+                                &mut key_pos,
+                                &mut gk,
+                                1,
+                                8,
+                                &reply,
                             )?;
                         }
                     }
@@ -1064,10 +1268,16 @@ fn discovery_main(config: MockConfig, stop: Arc<AtomicBool>) -> std::io::Result<
         "HTTP/1.1 200 Ok\nhost-id: 0011223344556677\nhost-type: {}\nhost-name: Living Room {}\nhost-request-port: 9295\nsystem-version: 08000001\ndevice-discovery-protocol-version: {}\nrunning-app-titleid: CUSA00000\nrunning-app-name: Mock Console\n\n\0",
         if config.target.is_ps5() { "PS5" } else { "PS4" },
         if config.target.is_ps5() { "PS5" } else { "PS4" },
-        if config.target.is_ps5() { "00030010" } else { "00020020" },
+        if config.target.is_ps5() {
+            "00030010"
+        } else {
+            "00020020"
+        },
     );
     while !stop.load(Ordering::SeqCst) {
-        let Ok((n, addr)) = sock.recv_from(&mut buf) else { continue };
+        let Ok((n, addr)) = sock.recv_from(&mut buf) else {
+            continue;
+        };
         if n >= 4 && &buf[..4] == b"SRCH" {
             let _ = sock.send_to(response.as_bytes(), addr);
         }

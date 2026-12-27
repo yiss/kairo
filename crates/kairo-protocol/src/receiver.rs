@@ -19,10 +19,12 @@ use crate::takion::AvPacket;
 
 /// How often a still-pending IDR request is retried.
 const VIDEO_IDR_RETRY_INTERVAL: Duration = Duration::from_millis(1000);
-/// Number of audio frames buffered before playback starts.
-const AUDIO_JITTER_PREFILL: usize = 3;
+/// Number of audio frames buffered before playback starts (~80 ms at 10 ms/frame).
+/// PSN RTT is commonly ~40-50 ms, so a 30 ms prefill caused frequent
+/// underruns/cutoffs on real PS5 streams; 80 ms absorbs typical jitter.
+const AUDIO_JITTER_PREFILL: usize = 8;
 /// Number of slots in the audio jitter buffer.
-const AUDIO_JITTER_BUFFER_SIZE: usize = 8;
+const AUDIO_JITTER_BUFFER_SIZE: usize = 64;
 
 /// One video profile announced by the console in `StreamInfo`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -42,14 +44,22 @@ pub enum VideoEvent {
     /// before the next frame.
     ProfileSwitched { profile_index: u8, header: Vec<u8> },
     /// A complete access unit (Annex-B H.264/H.265).
-    Frame { frame_index: u16, data: Vec<u8>, fec_recovered: bool, frames_lost: i32 },
+    Frame {
+        frame_index: u16,
+        data: Vec<u8>,
+        fec_recovered: bool,
+        frames_lost: i32,
+    },
     /// Frames `start..=end` are missing/corrupt and should be reported.
     CorruptFrames { start: u16, end: u16 },
     /// An IDR frame should be requested (`retry` = a previous request is
     /// still outstanding).
     RequestIdr { retry: bool },
     /// FEC failed for a frame (emitted when IDR-on-FEC-failure is enabled).
-    FecFailure { frame_index: i32, idr_request_sent: bool },
+    FecFailure {
+        frame_index: i32,
+        idr_request_sent: bool,
+    },
 }
 
 /// Reassembles video frames and tracks decoder state.
@@ -190,7 +200,9 @@ impl VideoReceiver {
             }
 
             let next_expected = self.frame_index_prev_complete.wrapping_add(1);
-            if seq::seq16_gt(frame_index, next_expected) && !(frame_index == 1 && self.frame_index_cur < 0) {
+            if seq::seq16_gt(frame_index, next_expected)
+                && !(frame_index == 1 && self.frame_index_cur < 0)
+            {
                 events.push(VideoEvent::CorruptFrames {
                     start: next_expected,
                     end: frame_index.wrapping_sub(1),
@@ -229,18 +241,15 @@ impl VideoReceiver {
                     end: self.frame_index_cur as u16,
                 });
                 if self.enable_idr_on_fec_failure {
-                    let idr_request_sent;
                     if !self.waiting_for_idr {
                         events.push(VideoEvent::RequestIdr { retry: false });
                         self.set_waiting_for_idr(true);
-                        idr_request_sent = true;
                     } else {
                         self.retry_idr_request(events);
-                        idr_request_sent = true;
                     }
                     events.push(VideoEvent::FecFailure {
                         frame_index: self.frame_index_cur,
-                        idr_request_sent,
+                        idr_request_sent: true,
                     });
                 }
                 let lost = self.frame_index_cur - next_expected as i32 + 1;
@@ -367,9 +376,10 @@ impl AudioReceiver {
     }
 
     fn find_slot(&self, frame_index: u16) -> Option<usize> {
-        self.slots
-            .iter()
-            .position(|s| s.as_ref().is_some_and(|slot| slot.frame_index == frame_index))
+        self.slots.iter().position(|s| {
+            s.as_ref()
+                .is_some_and(|slot| slot.frame_index == frame_index)
+        })
     }
 
     fn oldest_slot(&self) -> Option<usize> {
@@ -414,7 +424,9 @@ impl AudioReceiver {
             None => {
                 // Buffer full: evict the newest slot only if this frame is
                 // older than it (late arrival).
-                let Some(newest) = self.newest_slot() else { return false };
+                let Some(newest) = self.newest_slot() else {
+                    return false;
+                };
                 let newest_index = self.slots[newest].as_ref().unwrap().frame_index;
                 if !seq::seq16_lt(frame_index, newest_index) {
                     return false;
@@ -428,12 +440,18 @@ impl AudioReceiver {
         true
     }
 
-    fn process_frame(&mut self, frame_index: u16, buf: Option<Vec<u8>>, events: &mut Vec<AudioEvent>) {
+    fn process_frame(
+        &mut self,
+        frame_index: u16,
+        buf: Option<Vec<u8>>,
+        events: &mut Vec<AudioEvent>,
+    ) {
         let mut pending = buf;
         loop {
             let mut deliver: Option<AudioEvent> = None;
             if let Some(data) = pending.take() {
-                if self.next_frame_index_valid && seq::seq16_lt(frame_index, self.next_frame_index) {
+                if self.next_frame_index_valid && seq::seq16_lt(frame_index, self.next_frame_index)
+                {
                     break;
                 }
                 if !self.store(frame_index, data) {
@@ -455,17 +473,25 @@ impl AudioReceiver {
                     self.jitter_buffer_count -= 1;
                     self.frame_index_prev = self.next_frame_index;
                     self.next_frame_index = self.next_frame_index.wrapping_add(1);
-                    deliver = Some(AudioEvent::Frame { frame_index: s.frame_index, data: s.data });
+                    deliver = Some(AudioEvent::Frame {
+                        frame_index: s.frame_index,
+                        data: s.data,
+                    });
                 } else if self.jitter_buffer_count > 0 {
                     let oldest = self.oldest_slot();
                     let newest = self.newest_slot();
                     let newer_audio_buffered = oldest.is_some_and(|o| {
-                        seq::seq16_gt(self.slots[o].as_ref().unwrap().frame_index, self.next_frame_index)
+                        seq::seq16_gt(
+                            self.slots[o].as_ref().unwrap().frame_index,
+                            self.next_frame_index,
+                        )
                     });
                     let can_conceal = if newer_audio_buffered {
                         if let Some(n) = newest {
                             if self.jitter_buffer_count >= AUDIO_JITTER_PREFILL {
-                                let required_lookahead = self.next_frame_index.wrapping_add(AUDIO_JITTER_PREFILL as u16);
+                                let required_lookahead = self
+                                    .next_frame_index
+                                    .wrapping_add(AUDIO_JITTER_PREFILL as u16);
                                 seq::seq16_gt(
                                     self.slots[n].as_ref().unwrap().frame_index,
                                     required_lookahead.wrapping_sub(1),
@@ -522,10 +548,15 @@ impl AudioReceiver {
                 packet.frame_index.wrapping_add(i as u16)
             } else {
                 let fec_index = i - source_units;
-                if self.frame_index_startup && packet.frame_index.wrapping_add(fec_index as u16) < (fec_units + 1) as u16 {
+                if self.frame_index_startup
+                    && packet.frame_index.wrapping_add(fec_index as u16) < (fec_units + 1) as u16
+                {
                     continue;
                 }
-                packet.frame_index.wrapping_sub(fec_units as u16).wrapping_add(fec_index as u16)
+                packet
+                    .frame_index
+                    .wrapping_sub(fec_units as u16)
+                    .wrapping_add(fec_index as u16)
             };
             let unit = &data[unit_size * i..unit_size * (i + 1)];
             self.process_frame(frame_index, Some(unit.to_vec()), &mut events);
@@ -567,7 +598,10 @@ impl HapticsReceiver {
             };
             if seq::seq16_gt(frame_index, self.frame_index_prev) {
                 self.frame_index_prev = frame_index;
-                out.push((frame_index, data[unit_size * i..unit_size * (i + 1)].to_vec()));
+                out.push((
+                    frame_index,
+                    data[unit_size * i..unit_size * (i + 1)].to_vec(),
+                ));
             }
         }
         out
@@ -578,7 +612,7 @@ impl HapticsReceiver {
 mod tests {
     use super::*;
     use crate::takion::parse_av_packet_v9;
-    use kairo_crypto::gkcrypt::{GkCrypt, KeyState, GKCRYPT_BLOCK_SIZE};
+    use kairo_crypto::gkcrypt::{GKCRYPT_BLOCK_SIZE, GkCrypt, KeyState};
 
     #[test]
     fn audio_jitter_buffer_reorders_and_conceals() {
@@ -595,26 +629,36 @@ mod tests {
             let data = vec![fi as u8; 4];
             (pkt.clone(), data)
         };
-        // Feed frames 10, 11, 13 -> prefill of 3 starts playback at 10.
+        // Feed frames 10..=17 -> prefill of 8 starts playback at 10.
         let mut events = Vec::new();
-        for fi in [10u16, 11, 13] {
+        for fi in 10u16..=17 {
             let (p, d) = mk(fi);
             events.extend(rx.av_packet(&p, &d));
         }
-        // After prefill: frame 10 delivered, then 11 delivered, then 12 is
-        // missing (concealed) and 13 is already buffered so it is delivered
-        // in the same drain.
         assert_eq!(
             events,
-            vec![
-                AudioEvent::Frame { frame_index: 10, data: vec![10; 4] },
-                AudioEvent::Frame { frame_index: 11, data: vec![11; 4] },
-                AudioEvent::Conceal { frame_index: 12 },
-                AudioEvent::Frame { frame_index: 13, data: vec![13; 4] },
-            ]
+            (10u16..=17)
+                .map(|fi| AudioEvent::Frame {
+                    frame_index: fi,
+                    data: vec![fi as u8; 4]
+                })
+                .collect::<Vec<_>>()
         );
-        // Feeding the missing frame 12 now is too late -> dropped.
-        let (p, d) = mk(12);
+        // Skip frame 18 and feed 19..=26: once 8 newer frames are buffered,
+        // frame 18 is concealed and the buffered frames are delivered.
+        events.clear();
+        for fi in 19u16..=26 {
+            let (p, d) = mk(fi);
+            events.extend(rx.av_packet(&p, &d));
+        }
+        let mut expected = vec![AudioEvent::Conceal { frame_index: 18 }];
+        expected.extend((19u16..=26).map(|fi| AudioEvent::Frame {
+            frame_index: fi,
+            data: vec![fi as u8; 4],
+        }));
+        assert_eq!(events, expected);
+        // Feeding the missing frame 18 now is too late -> dropped.
+        let (p, d) = mk(18);
         assert!(rx.av_packet(&p, &d).is_empty());
     }
 
@@ -674,12 +718,22 @@ mod tests {
             let expected = dec.decode(nalu_b64).unwrap();
             let p = parse_av_packet_v9(&mut ks, &pkt_buf).unwrap();
             let range = p.data_offset..p.data_offset + p.data_size;
-            gk.decrypt(p.key_pos + GKCRYPT_BLOCK_SIZE as u64, &mut pkt_buf[range.clone()]).unwrap();
+            gk.decrypt(
+                p.key_pos + GKCRYPT_BLOCK_SIZE as u64,
+                &mut pkt_buf[range.clone()],
+            )
+            .unwrap();
             assert_eq!(&pkt_buf[range.clone()], &expected[..]);
             all_events.extend(rx.av_packet(&p, &pkt_buf[range]));
         }
         // First packet switches profile, then frames arrive once complete.
-        assert!(matches!(all_events[0], VideoEvent::ProfileSwitched { profile_index: 0, .. }));
+        assert!(matches!(
+            all_events[0],
+            VideoEvent::ProfileSwitched {
+                profile_index: 0,
+                ..
+            }
+        ));
         let frames: Vec<&VideoEvent> = all_events
             .iter()
             .filter(|e| matches!(e, VideoEvent::Frame { .. }))

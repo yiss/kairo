@@ -90,7 +90,10 @@ fn http_request(
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|s| s.parse::<u16>().ok())
         .ok_or(Error::InvalidResponse)?;
-    let body = text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_string())
+        .unwrap_or_default();
     Ok((status, body))
 }
 
@@ -141,7 +144,8 @@ fn local_ip_for_route() -> String {
 /// Discover a UPnP IGD on the local network (SSDP + description fetch).
 pub fn discover(timeout: Duration) -> Option<UpnpGateway> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
-    sock.set_read_timeout(Some(Duration::from_millis(200))).ok()?;
+    sock.set_read_timeout(Some(Duration::from_millis(200)))
+        .ok()?;
     let msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n";
     sock.send_to(msg.as_bytes(), "239.255.255.250:1900").ok()?;
     let local_ip = local_ip_for_route();
@@ -166,7 +170,9 @@ pub fn discover(timeout: Duration) -> Option<UpnpGateway> {
             Err(e)
                 if matches!(
                     e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
                 ) => {}
             Err(_) => break,
         }
@@ -179,7 +185,9 @@ pub fn discover(timeout: Duration) -> Option<UpnpGateway> {
                     return Some(gw);
                 }
             }
-            Ok((code, _)) => log::debug!(target: "kairo::upnp", "UPnP description {loc} returned HTTP {code}"),
+            Ok((code, _)) => {
+                log::debug!(target: "kairo::upnp", "UPnP description {loc} returned HTTP {code}")
+            }
             Err(e) => log::debug!(target: "kairo::upnp", "UPnP description {loc} failed: {e}"),
         }
     }
@@ -253,11 +261,19 @@ mod tests {
 
     #[test]
     fn parses_gateway_description() {
-        let gw = parse_gateway_description("http://192.168.1.1:1900/desc.xml", DESC, "192.168.1.50").unwrap();
+        let gw =
+            parse_gateway_description("http://192.168.1.1:1900/desc.xml", DESC, "192.168.1.50")
+                .unwrap();
         assert_eq!(gw.control_url, "http://192.168.1.1:5000/ctl/IPConn");
-        assert_eq!(gw.service_type, "urn:schemas-upnp-org:service:WANIPConnection:1");
+        assert_eq!(
+            gw.service_type,
+            "urn:schemas-upnp-org:service:WANIPConnection:1"
+        );
         assert_eq!(gw.local_ip, "192.168.1.50");
         let body = "<s:Envelope><s:Body><u:GetExternalIPAddressResponse><NewExternalIPAddress>203.0.113.9</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>";
-        assert_eq!(extract_tag(body, "NewExternalIPAddress").unwrap(), "203.0.113.9");
+        assert_eq!(
+            extract_tag(body, "NewExternalIPAddress").unwrap(),
+            "203.0.113.9"
+        );
     }
 }

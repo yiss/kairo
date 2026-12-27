@@ -15,6 +15,7 @@ use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 
 use crate::VideoFrame;
+use crate::framegen::FrameGenMode;
 
 /// Resampling filter used for upscaling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -95,20 +96,31 @@ impl OutputResolution {
     }
 }
 
-/// Presentation settings: target resolution and resampling filter.
+/// Presentation settings: target resolution, resampling filter and frame
+/// generation mode for 120 Hz presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OutputMode {
     pub resolution: OutputResolution,
     pub filter: ScaleFilter,
+    pub framegen: FrameGenMode,
 }
 
 impl OutputMode {
     pub const fn native() -> Self {
-        Self { resolution: OutputResolution::Native, filter: ScaleFilter::Lanczos3 }
+        Self {
+            resolution: OutputResolution::Native,
+            filter: ScaleFilter::Lanczos3,
+            framegen: FrameGenMode::Off,
+        }
     }
 
+    /// 4K 120 Hz preset with motion-compensated frame generation.
     pub const fn uhd4k() -> Self {
-        Self { resolution: OutputResolution::Uhd4k, filter: ScaleFilter::Lanczos3 }
+        Self {
+            resolution: OutputResolution::Uhd4k,
+            filter: ScaleFilter::Lanczos3,
+            framegen: FrameGenMode::Motion,
+        }
     }
 }
 
@@ -126,7 +138,10 @@ impl Default for Upscaler {
 
 impl Upscaler {
     pub fn new(mode: OutputMode) -> Self {
-        Self { resizer: Resizer::new(), mode }
+        Self {
+            resizer: Resizer::new(),
+            mode,
+        }
     }
 
     pub fn mode(&self) -> OutputMode {
@@ -159,7 +174,12 @@ impl Upscaler {
     }
 
     /// Resample `frame` to explicit dimensions.
-    pub fn resize(&mut self, frame: &VideoFrame, dw: u32, dh: u32) -> Result<VideoFrame, kairo_core::Error> {
+    pub fn resize(
+        &mut self,
+        frame: &VideoFrame,
+        dw: u32,
+        dh: u32,
+    ) -> Result<VideoFrame, kairo_core::Error> {
         let expected = (frame.width as usize) * (frame.height as usize) * 4;
         if frame.rgba.len() != expected || dw == 0 || dh == 0 {
             return Err(kairo_core::Error::InvalidData);
@@ -173,13 +193,25 @@ impl Upscaler {
         self.resizer
             .resize(&src, &mut dst, &options)
             .map_err(|_| kairo_core::Error::InvalidData)?;
-        Ok(VideoFrame { width: dw, height: dh, rgba: dst.into_vec() })
+        Ok(VideoFrame {
+            width: dw,
+            height: dh,
+            rgba: dst.into_vec(),
+        })
     }
 }
 
 /// One-shot convenience wrapper.
-pub fn upscale(frame: &VideoFrame, resolution: OutputResolution, filter: ScaleFilter) -> Option<Result<VideoFrame, kairo_core::Error>> {
-    let mut u = Upscaler::new(OutputMode { resolution, filter });
+pub fn upscale(
+    frame: &VideoFrame,
+    resolution: OutputResolution,
+    filter: ScaleFilter,
+) -> Option<Result<VideoFrame, kairo_core::Error>> {
+    let mut u = Upscaler::new(OutputMode {
+        resolution,
+        filter,
+        framegen: FrameGenMode::Off,
+    });
     u.upscale(frame)
 }
 
@@ -192,7 +224,11 @@ mod tests {
         for _ in 0..w * h {
             data.extend_from_slice(&rgba);
         }
-        VideoFrame { width: w, height: h, rgba: data }
+        VideoFrame {
+            width: w,
+            height: h,
+            rgba: data,
+        }
     }
 
     #[test]
@@ -208,8 +244,15 @@ mod tests {
     #[test]
     fn upscale_to_4k_preserves_solid_colour() {
         let frame = solid_frame(32, 18, [200, 100, 50, 255]);
-        for filter in [ScaleFilter::Nearest, ScaleFilter::Bilinear, ScaleFilter::Bicubic, ScaleFilter::Lanczos3] {
-            let out = upscale(&frame, OutputResolution::Uhd4k, filter).unwrap().unwrap();
+        for filter in [
+            ScaleFilter::Nearest,
+            ScaleFilter::Bilinear,
+            ScaleFilter::Bicubic,
+            ScaleFilter::Lanczos3,
+        ] {
+            let out = upscale(&frame, OutputResolution::Uhd4k, filter)
+                .unwrap()
+                .unwrap();
             assert_eq!((out.width, out.height), (3840, 2160));
             assert_eq!(out.rgba.len(), 3840 * 2160 * 4);
             for px in out.rgba.chunks_exact(4) {
@@ -229,8 +272,14 @@ mod tests {
                 rgba.extend_from_slice(&[v, v, v, 255]);
             }
         }
-        let frame = VideoFrame { width: sw, height: sh, rgba };
-        let out = upscale(&frame, OutputResolution::Uhd4k, ScaleFilter::Bilinear).unwrap().unwrap();
+        let frame = VideoFrame {
+            width: sw,
+            height: sh,
+            rgba,
+        };
+        let out = upscale(&frame, OutputResolution::Uhd4k, ScaleFilter::Bilinear)
+            .unwrap()
+            .unwrap();
         assert_eq!((out.width, out.height), (3840, 2160));
         let px = |y: usize| out.rgba[(y * 3840 + 1920) * 4];
         assert!(px(0) <= 1);
@@ -238,11 +287,16 @@ mod tests {
         let mut prev = 0u8;
         for y in (0..2160).step_by(8) {
             let v = px(y);
-            assert!(v >= prev, "gradient must be monotonic at row {y}: {v} < {prev}");
+            assert!(
+                v >= prev,
+                "gradient must be monotonic at row {y}: {v} < {prev}"
+            );
             prev = v;
         }
         // Also exercise the other filters and 1440p.
-        let out = upscale(&frame, OutputResolution::Qhd1440, ScaleFilter::Lanczos3).unwrap().unwrap();
+        let out = upscale(&frame, OutputResolution::Qhd1440, ScaleFilter::Lanczos3)
+            .unwrap()
+            .unwrap();
         assert_eq!((out.width, out.height), (2560, 1440));
     }
 }

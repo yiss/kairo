@@ -10,7 +10,9 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{
+    App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+};
 use gpui_platform::application;
 use kairo_gpui::{Assets, LaunchOptions, PsrpApp};
 
@@ -28,7 +30,9 @@ fn parse_args() -> LaunchOptions {
             "--psn-config" => opts.psn_config = args.next().map(PathBuf::from),
             "--duid" => opts.psn_duid = args.next(),
             "--help" | "-h" => {
-                println!("kairo-desktop [--host <addr>] [--config <kairo.json>] [--pin <8 digits>] [--auto-connect] [--demo] [--ask-pin] [--psn-config psn.json] [--duid <console-duid>]");
+                println!(
+                    "kairo-desktop [--host <addr>] [--config <kairo.json>] [--pin <8 digits>] [--auto-connect] [--demo] [--ask-pin] [--psn-config psn.json] [--duid <console-duid>]"
+                );
                 std::process::exit(0);
             }
             other => eprintln!("ignoring unknown argument: {other}"),
@@ -51,6 +55,10 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             move |window, cx| {

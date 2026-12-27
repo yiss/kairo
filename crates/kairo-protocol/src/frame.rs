@@ -109,7 +109,8 @@ impl FrameProcessor {
             return Err(Error::InvalidData);
         }
         self.flushed = false;
-        self.units_source_expected = (packet.units_in_frame_total - packet.units_in_frame_fec) as usize;
+        self.units_source_expected =
+            (packet.units_in_frame_total - packet.units_in_frame_fec) as usize;
         self.units_fec_expected = packet.units_in_frame_fec.max(1) as usize;
 
         let mut buf_size_per_unit = data.len();
@@ -191,7 +192,8 @@ impl FrameProcessor {
             if off + 2 > self.frame_buf.len() {
                 break;
             }
-            let padding = u16::from_be_bytes([self.frame_buf[off], self.frame_buf[off + 1]]) as usize;
+            let padding =
+                u16::from_be_bytes([self.frame_buf[off], self.frame_buf[off + 1]]) as usize;
             if padding >= self.buf_size_per_unit {
                 continue;
             }
@@ -345,7 +347,9 @@ mod tests {
             // unit = [padding = 2][part of 22 bytes]; total unit size = 24.
             let mut unit = Vec::with_capacity(unit_size);
             unit.extend_from_slice(&2u16.to_be_bytes());
-            let part: Vec<u8> = (0..unit_size - 2).map(|b| (i * 31 + b * 7 + 1) as u8).collect();
+            let part: Vec<u8> = (0..unit_size - 2)
+                .map(|b| (i * 31 + b * 7 + 1) as u8)
+                .collect();
             reference_parts.push(part.clone());
             unit.extend_from_slice(&part);
             buf[stride * i..stride * i + unit_size].copy_from_slice(&unit);

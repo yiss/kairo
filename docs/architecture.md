@@ -133,11 +133,13 @@ UDP recv (2 ms timeout)
 | Frame assembly + FEC | < 0.5 ms | FEC only on loss |
 | Video decode (H.264/H.265) | 1–6 ms | FFmpeg backend with VAAPI/D3D11VA/VideoToolbox/CUDA/NVDEC when available, otherwise software; OpenH264 remains as a non-FFmpeg fallback |
 | RGBA conversion | 1–3 ms | `swscale` bilinear (FFmpeg) or OpenH264's SIMD converter |
-| Present (GPUI `RenderImage`) | < 1 frame | CPU→GPU upload; zero-copy GPU YUV path planned |
-| Upscale 1080p → 4K (optional) | 8–40 ms CPU | `fast_image_resize` Bilinear/Bicubic/Lanczos3; should move to a GPU shader for 4K120 |
+| Present (macOS GPUI `surface`) | < 1 frame | Zero-copy NV12 `CVPixelBuffer` → Metal texture (no CPU readback); Linux/Windows fall back to `RenderImage` upload |
+| Upscale 1080p → 4K (optional) | ~2–6 ms GPU on macOS Metal; 8–40 ms CPU fallback | Metal separable Nearest/Bilinear/Bicubic/Lanczos3 compute shaders; CPU fallback uses `fast_image_resize`; frame generation adds one extra upscale per source frame for 120 Hz output |
+| Frame generation (optional) | GPU motion/blend on macOS; ~0.3–2 ms CPU fallback | Metal compute luma downsample + 8×8 block motion search (480-px luma plane, ±4 px) + midpoint/convert shaders; CPU fallback is the same algorithm in Rust |
 
-The client never adds a fixed playout delay for video. Audio uses a 3-frame
-(≈30 ms) jitter prefill to keep playback smooth.
+The client never adds a fixed playout delay for video. Audio uses an 8-frame
+(≈80 ms) jitter prefill and a 64-slot reorder buffer so PSN RTT/jitter does
+not cause idle-audio cutoffs.
 
 ### Techniques used for low latency
 
@@ -154,23 +156,50 @@ The client never adds a fixed playout delay for video. Audio uses a 3-frame
 - Release profile: thin LTO, one codegen unit; dev builds optimize all
   dependencies.
 
-### 4K 120 Hz output
+### 4K 120 Hz output + frame generation
 
 The console streams at most 1080p60, so 4K/120 is a presentation feature:
 
-1. The pump thread decodes the access unit with OpenH264 (RGBA).
-2. If the selected output mode is 1440p or 4K, `kairo_media::Upscaler` resamples the
-   frame with the chosen separable filter (Bilinear / Bicubic / Lanczos3;
-   SIMD kernels from `fast_image_resize`).
-3. The upscaled frame is published to the UI, which uploads it as a
-   `RenderImage` and repaints on an 8 ms (125 Hz) tick, so a 60 fps stream is
-   presented with 120 Hz pacing (each source frame shown twice).
-4. The HUD reports source resolution, output resolution, active filter and
-   the measured upscale time so the cost is visible.
+1. The pump thread decodes the access unit with FFmpeg/OpenH264 (RGBA).
+   FFmpeg selects VideoToolbox / VAAPI / D3D11VA / CUDA hardware decode when
+   available; the decoded frame is still downloaded to CPU RGBA for upload.
+2. The pump queues `[midpoint, real frame]` (or just the real frame when
+   framegen is off) and drains the queue on an 8.33 ms tick, so the output is
+   paced at 120 Hz without bursting. The queue is bounded to 4 frames to keep
+   latency low.
+3. **macOS Metal GPU path (default):** `kairo_media::MetalVideoProcessor`
+   uploads the source frame once to a shared RGBA texture and runs compute
+   shaders on the GPU:
+   - `luma_downsample` + `motion_estimate` build 8×8 block motion vectors on
+     a luma plane ≤480 px wide (±4 px search, half-motion offsets).
+   - `midpoint` synthesises the Blend or Motion-compensated midpoint at
+     source resolution (falling back to plain blending for unreliable blocks).
+   - `scale_horizontal` + `scale_vertical` perform separable
+     Nearest/Bilinear/Bicubic/Lanczos3 upscaling (6 taps per axis for
+     Lanczos3) into an intermediate RGBA texture.
+   - `convert_nv12` converts to full-range BT.601 NV12 directly into the two
+     planes of an IOSurface-backed `CVPixelBuffer` from a `CVPixelBufferPool`.
+   The pump publishes the `CVPixelBuffer`; the UI renders it with GPUI's
+   `surface(...)` element, which samples the NV12 planes through
+   `CVMetalTextureCache` in GPUI's Metal renderer with no CPU readback or
+   RGBA copy. Measured on an Apple M3 Pro (1280×720 → 4K Motion, two outputs
+   per source frame): ~6 ms GPU time per source frame, comfortably inside
+   the 16.6 ms source-frame budget for 120 Hz output.
+4. **CPU fallback (non-macOS or `KAIRO_GPU=0`):**
+   `kairo_media::FrameGenerator` synthesises the midpoint in Rust and
+   `kairo_media::Upscaler` resamples each presented frame with
+   `fast_image_resize` (Bilinear/Bicubic/Lanczos3 SIMD kernels). Frames are
+   published as RGBA and uploaded by the UI as a `RenderImage`.
+5. The UI repaints on an 8 ms (125 Hz) tick. The HUD reports source/output
+   resolution, fps, decode time, GPU backend + GPU time (or CPU
+   upscale/framegen times), and generated-frame count.
 
-The upscale runs on the CPU today; the GPU shader path (NV12/I420 texture
-sampled with a Lanczos/bicubic kernel) is the main remaining latency win for
-4K output.
+The 4K 120 Hz preset enables `Motion` framegen by default; Stream Settings
+can cycle Off → Blend → Motion, and the CLI exposes the same path with
+`--output 4k --framegen motion` for benchmarking. The remaining GPU gap is
+the decode download: keeping VideoToolbox/VAAPI/D3D11VA surfaces on the GPU
+would remove the CPU `swscale`/upload step, and Linux/Windows need a
+cross-platform GPU path (wgpu/D3D11) to match macOS.
 
 ### Media backends
 
@@ -182,23 +211,33 @@ sampled with a Lanczos/bicubic kernel) is the main remaining latency win for
   device is available the decoder silently runs in software. Set
   `KAIRO_FFMPEG_HW=0` to force software. Without the `ffmpeg` Cargo feature the
   OpenH264 software H.264 decoder is used instead.
+- **GPU presentation** (`kairo-media::metal`, macOS): Metal compute pipeline
+  for motion estimation, frame generation, separable upscaling and NV12
+  conversion into IOSurface `CVPixelBuffer`s; GPUI's `surface` element samples
+  them zero-copy on the same Metal device. Set `KAIRO_GPU=0` to force the CPU
+  `RenderImage` path; non-macOS builds always use the CPU path.
 - **Audio** (`kairo-media::audio_out`): decoded Opus PCM is buffered in a
   bounded (~1.5 s) ring buffer and played through the default `cpal` output
   device (ALSA/PipeWire/PulseAudio, WASAPI, CoreAudio). Underruns are
   zero-filled; if no output device exists the sink falls back to a null sink
   and logs a warning.
-- **Input** (`kairo-gpui::gamepad`): `gilrs` maps DualSense/DualShock/XInput
-  buttons, D-pad, analog sticks (with 0.12 deadzone, Y inverted for Remote
-  Play) and triggers to `ControllerState`. Keyboard and on-screen overlay
-  input are merged with the gamepad state; console rumble requests are
-  forwarded to the pad through `gilrs` force feedback.
+- **Input** (`kairo-client::gamepad`, shared by `kairo-gpui` and the CLI):
+  `gilrs` maps DualSense/DualShock/XInput buttons, D-pad, analog sticks (with
+  0.12 deadzone, Y inverted for Remote Play) and triggers to
+  `ControllerState`. Keyboard, gamepad and on-screen overlay input are merged; touch contacts
+  are preserved with conflict-free ids. Console rumble requests are forwarded
+  to the pad through `gilrs` force feedback. DualSense haptics frames are
+  mapped to a rumble fallback, and adaptive-trigger packets are parsed and
+  exposed as `Event::TriggerEffects` (native HID output is still pending).
 
 ### Planned latency improvements
 
-- Zero-copy GPU video: upload NV12/I420 planes to a texture and convert in a
-  shader, avoiding the RGBA copy through `RenderImage`. GPUI's renderer is
-  wgpu-based; the natural path is a custom element/surface that owns the
-  texture, or an upstream `RenderImage` YUV variant.
+- Zero-copy decode: keep hardware-decoded surfaces (VideoToolbox
+  `CVPixelBuffer`, VAAPI/D3D11VA textures) on the GPU instead of downloading
+  to CPU RGBA and re-uploading; the Metal shaders can sample the decoded YUV
+  planes directly.
+- Cross-platform GPU path (wgpu/D3D11) for Linux/Windows upscaling and frame
+  generation; macOS already uses Metal + GPUI `surface`.
 - Optional adaptive jitter-buffer tuning for audio playout.
 
 ## Testing strategy
@@ -213,16 +252,16 @@ sampled with a Lanczos/bicubic kernel) is the main remaining latency win for
   and RTT; the mock session test also exercises it through the session
   manager.
 - **Media**: `kairo-media` unit tests cover Opus roundtrip/PLC, the audio ring
-  buffer, upscaling, and (with `--features ffmpeg`) FFmpeg H.264 decoding of
-  an OpenH264-encoded checkerboard plus H.265/HEVC decoding of a libx265
-  encoded frame.
+  buffer, upscaling, Blend/Motion frame generation, and (with `--features
+  ffmpeg`) FFmpeg H.264 decoding of an OpenH264-encoded checkerboard plus
+  H.265/HEVC decoding of a libx265 encoded frame.
 - **PSN remote play**: `kairo-protocol::rudp` tests the RUDP framing,
   INIT/COOKIE handshake, CTRL retransmission and cumulative ACKs over two
   loopback UDP sockets; `kairo-client::psn` tests DUID generation, PSN
   device-list parsing, REST payload builders and STUN binding against a local
   mock STUN server; `kairo-client::psn_holepunch` tests candidate pairing and
   loopback punching; `kairo-client::upnp` tests gateway description parsing.
-- **Gamepad**: `kairo-gpui::gamepad` unit-tests the keyboard+gamepad merge.
+- **Gamepad/input**: `kairo-client::gamepad` unit-tests keyboard+gamepad and touch-contact merges; `TriggerEffects::parse` tests the adaptive-trigger payload.
 - **End-to-end**: `kairo-client/tests/mock_session.rs` runs the real client
   against `kairo-mock`, covering session-init, CTRL + PIN, Senkusha, Takion
   handshake, BIG/BANG/STREAMINFO, encrypted video and audio packets, OpenH264

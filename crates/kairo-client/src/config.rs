@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use kairo_core::{Target, VideoProfile};
+use serde::{Deserialize, Serialize};
 
 /// Long-term credentials for a registered console.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,7 +86,10 @@ impl ConnectConfig {
             morning: creds.rp_key,
             video_profile: VideoProfile::default(),
             enable_dualsense: creds.target.is_ps5(),
-            enable_keyboard: true,
+            // Keep disabled by default: PS5 treats CTRL 0x0d (KEYBOARD_ENABLE)
+            // like an early switch-to-stream request, which crashes Remote Play
+            // (0x80108b15). chiaki-ng likewise sets enable_keyboard = false.
+            enable_keyboard: false,
             enable_idr_on_fec_failure: true,
             mtu: 1454,
             rtt_ms: 1,
@@ -107,7 +110,9 @@ mod hex16 {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 16], D::Error> {
         let s = String::deserialize(d)?;
         let bytes = kairo_crypto::hex_decode(s.trim()).map_err(serde::de::Error::custom)?;
-        bytes.try_into().map_err(|_| serde::de::Error::custom("expected 16 bytes of hex"))
+        bytes
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("expected 16 bytes of hex"))
     }
 }
 
@@ -128,7 +133,9 @@ mod hex6_opt {
             None => Ok(None),
             Some(s) => {
                 let bytes = kairo_crypto::hex_decode(s.trim()).map_err(serde::de::Error::custom)?;
-                let mac: [u8; 6] = bytes.try_into().map_err(|_| serde::de::Error::custom("expected 6 bytes of hex"))?;
+                let mac: [u8; 6] = bytes
+                    .try_into()
+                    .map_err(|_| serde::de::Error::custom("expected 6 bytes of hex"))?;
                 Ok(Some(mac))
             }
         }

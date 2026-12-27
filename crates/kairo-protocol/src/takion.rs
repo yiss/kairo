@@ -9,7 +9,7 @@
 //! Ported from chiaki-ng's `lib/src/takion.c` (AGPL-3.0-only-OpenSSL).
 
 use kairo_core::{ControllerState, Error, Result};
-use kairo_crypto::gkcrypt::{GkCrypt, KeyState, GKCRYPT_BLOCK_SIZE, GKCRYPT_GMAC_SIZE};
+use kairo_crypto::gkcrypt::{GKCRYPT_BLOCK_SIZE, GKCRYPT_GMAC_SIZE, GkCrypt, KeyState};
 
 use crate::feedback;
 
@@ -171,9 +171,11 @@ pub fn parse_av_packet_v7(buf: &[u8]) -> Result<AvPacket> {
     if base_type != PacketType::Video as u8 && base_type != PacketType::Audio as u8 {
         return Err(Error::InvalidData);
     }
-    let mut p = AvPacket::default();
-    p.is_video = base_type == PacketType::Video as u8;
-    p.uses_nalu_info_structs = ((buf[0] >> 4) & 1) != 0;
+    let mut p = AvPacket {
+        is_video: base_type == PacketType::Video as u8,
+        uses_nalu_info_structs: ((buf[0] >> 4) & 1) != 0,
+        ..Default::default()
+    };
     let mut header_size = 0x12usize;
     if p.is_video {
         header_size += 3;
@@ -214,9 +216,11 @@ fn parse_av_packet(v12: bool, key_state: &mut KeyState, buf: &[u8]) -> Result<Av
     if base_type != PacketType::Video as u8 && base_type != PacketType::Audio as u8 {
         return Err(Error::InvalidData);
     }
-    let mut p = AvPacket::default();
-    p.is_video = base_type == PacketType::Video as u8;
-    p.uses_nalu_info_structs = ((buf[0] >> 4) & 1) != 0;
+    let mut p = AvPacket {
+        is_video: base_type == PacketType::Video as u8,
+        uses_nalu_info_structs: ((buf[0] >> 4) & 1) != 0,
+        ..Default::default()
+    };
 
     let av = &buf[1..];
     let av_size = av.len();
@@ -281,7 +285,11 @@ pub fn format_av_packet_header_v7(p: &AvPacket, buf: &mut [u8]) -> Result<usize>
     if header_size > buf.len() {
         return Err(Error::BufferTooSmall);
     }
-    buf[0] = if p.is_video { PacketType::Video as u8 } else { PacketType::Audio as u8 };
+    buf[0] = if p.is_video {
+        PacketType::Video as u8
+    } else {
+        PacketType::Audio as u8
+    };
     if p.uses_nalu_info_structs {
         buf[0] |= 0x10;
     }
@@ -355,7 +363,11 @@ pub fn write_message_header(
 
 /// Parse a Takion message (starting at the message header, i.e. the byte
 /// after the packet type). `buf` must be exactly one message.
-pub fn parse_message(buf: &[u8], tag_local: u32, key_state: &mut KeyState) -> Result<TakionMessage> {
+pub fn parse_message(
+    buf: &[u8],
+    tag_local: u32,
+    key_state: &mut KeyState,
+) -> Result<TakionMessage> {
     if buf.len() < TAKION_MESSAGE_HEADER_SIZE {
         return Err(Error::InvalidData);
     }
@@ -382,7 +394,11 @@ pub fn parse_message(buf: &[u8], tag_local: u32, key_state: &mut KeyState) -> Re
         chunk_type,
         chunk_flags,
         payload_offset,
-        payload_size: if wire_payload_size >= 4 { payload_size } else { 0 },
+        payload_size: if wire_payload_size >= 4 {
+            payload_size
+        } else {
+            0
+        },
     })
 }
 
@@ -411,10 +427,21 @@ pub fn build_init(p: &InitPayload) -> [u8; 1 + TAKION_MESSAGE_HEADER_SIZE + 0x10
 }
 
 /// Build the 49-byte COOKIE packet (packet type byte + header + cookie).
-pub fn build_cookie(tag_remote: u32, cookie: &[u8; TAKION_COOKIE_SIZE]) -> [u8; 1 + TAKION_MESSAGE_HEADER_SIZE + TAKION_COOKIE_SIZE] {
+pub fn build_cookie(
+    tag_remote: u32,
+    cookie: &[u8; TAKION_COOKIE_SIZE],
+) -> [u8; 1 + TAKION_MESSAGE_HEADER_SIZE + TAKION_COOKIE_SIZE] {
     let mut msg = [0u8; 1 + TAKION_MESSAGE_HEADER_SIZE + TAKION_COOKIE_SIZE];
     msg[0] = PacketType::Control as u8;
-    write_message_header(&mut msg[1..], tag_remote, 0, chunk_type::COOKIE, 0, TAKION_COOKIE_SIZE).unwrap();
+    write_message_header(
+        &mut msg[1..],
+        tag_remote,
+        0,
+        chunk_type::COOKIE,
+        0,
+        TAKION_COOKIE_SIZE,
+    )
+    .unwrap();
     msg[1 + TAKION_MESSAGE_HEADER_SIZE..].copy_from_slice(cookie);
     msg
 }
@@ -438,7 +465,8 @@ pub fn parse_init_ack(packet: &[u8], tag_local: u32, key_state: &mut KeyState) -
     if packet[0] != PacketType::Control as u8 {
         return Err(Error::InvalidResponse);
     }
-    let msg = parse_message(&packet[1..], tag_local, key_state).map_err(|_| Error::InvalidResponse)?;
+    let msg =
+        parse_message(&packet[1..], tag_local, key_state).map_err(|_| Error::InvalidResponse)?;
     if msg.chunk_type != chunk_type::INIT_ACK || msg.chunk_flags != 0 {
         return Err(Error::InvalidResponse);
     }
@@ -475,7 +503,8 @@ pub fn parse_cookie_ack(packet: &[u8], tag_local: u32, key_state: &mut KeyState)
     if packet.get(13) == Some(&chunk_type::INIT_ACK) {
         return Ok(false);
     }
-    let msg = parse_message(&packet[1..], tag_local, key_state).map_err(|_| Error::InvalidResponse)?;
+    let msg =
+        parse_message(&packet[1..], tag_local, key_state).map_err(|_| Error::InvalidResponse)?;
     if msg.chunk_type != chunk_type::COOKIE_ACK || msg.chunk_flags != 0 {
         return Err(Error::InvalidResponse);
     }
@@ -500,7 +529,15 @@ pub fn build_message_data(
 ) -> Vec<u8> {
     let mut out = vec![0u8; 1 + TAKION_MESSAGE_HEADER_SIZE + 9 + payload.len()];
     out[0] = PacketType::Control as u8;
-    write_message_header(&mut out[1..], tag_remote, key_pos, chunk_type::DATA, chunk_flags, 9 + payload.len()).unwrap();
+    write_message_header(
+        &mut out[1..],
+        tag_remote,
+        key_pos,
+        chunk_type::DATA,
+        chunk_flags,
+        9 + payload.len(),
+    )
+    .unwrap();
     let pl = &mut out[1 + TAKION_MESSAGE_HEADER_SIZE..];
     pl[0..4].copy_from_slice(&seq_num.to_be_bytes());
     pl[4..6].copy_from_slice(&channel.to_be_bytes());
@@ -522,7 +559,15 @@ pub fn build_message_data_cont(
 ) -> Vec<u8> {
     let mut out = vec![0u8; 1 + TAKION_MESSAGE_HEADER_SIZE + 8 + payload.len()];
     out[0] = PacketType::Control as u8;
-    write_message_header(&mut out[1..], tag_remote, key_pos, chunk_type::DATA, chunk_flags, 8 + payload.len()).unwrap();
+    write_message_header(
+        &mut out[1..],
+        tag_remote,
+        key_pos,
+        chunk_type::DATA,
+        chunk_flags,
+        8 + payload.len(),
+    )
+    .unwrap();
     let pl = &mut out[1 + TAKION_MESSAGE_HEADER_SIZE..];
     pl[0..4].copy_from_slice(&seq_num.to_be_bytes());
     pl[4..6].copy_from_slice(&channel.to_be_bytes());
@@ -532,10 +577,23 @@ pub fn build_message_data_cont(
 }
 
 /// Build a DATA_ACK packet (29 bytes).
-pub fn build_message_data_ack(tag_remote: u32, key_pos: u64, seq_num: u32, a_rwnd: u32) -> [u8; 1 + TAKION_MESSAGE_HEADER_SIZE + 0xc] {
+pub fn build_message_data_ack(
+    tag_remote: u32,
+    key_pos: u64,
+    seq_num: u32,
+    a_rwnd: u32,
+) -> [u8; 1 + TAKION_MESSAGE_HEADER_SIZE + 0xc] {
     let mut out = [0u8; 1 + TAKION_MESSAGE_HEADER_SIZE + 0xc];
     out[0] = PacketType::Control as u8;
-    write_message_header(&mut out[1..], tag_remote, key_pos, chunk_type::DATA_ACK, 0, 0xc).unwrap();
+    write_message_header(
+        &mut out[1..],
+        tag_remote,
+        key_pos,
+        chunk_type::DATA_ACK,
+        0,
+        0xc,
+    )
+    .unwrap();
     let pl = &mut out[1 + TAKION_MESSAGE_HEADER_SIZE..];
     pl[0..4].copy_from_slice(&seq_num.to_be_bytes());
     pl[4..8].copy_from_slice(&a_rwnd.to_be_bytes());
@@ -552,7 +610,10 @@ pub struct CongestionPacket {
 }
 
 /// Build a 15-byte congestion packet.
-pub fn build_congestion(packet: &CongestionPacket, key_pos: u64) -> [u8; TAKION_CONGESTION_PACKET_SIZE] {
+pub fn build_congestion(
+    packet: &CongestionPacket,
+    key_pos: u64,
+) -> [u8; TAKION_CONGESTION_PACKET_SIZE] {
     let mut buf = [0u8; TAKION_CONGESTION_PACKET_SIZE];
     buf[0] = PacketType::Congestion as u8;
     buf[1..3].copy_from_slice(&packet.word_0.to_be_bytes());
@@ -637,7 +698,11 @@ pub fn packet_read_key_pos(key_state: &mut KeyState, buf: &[u8]) -> Result<u64> 
 /// * Returns `(new_mac, old_mac)`; `old_mac` is the value that was in the
 ///   packet before overwriting it (the tag to compare against when verifying
 ///   a received packet).
-pub fn packet_mac(crypt: Option<&mut GkCrypt>, buf: &mut [u8], key_pos: u64) -> Result<([u8; GKCRYPT_GMAC_SIZE], [u8; GKCRYPT_GMAC_SIZE])> {
+pub fn packet_mac(
+    crypt: Option<&mut GkCrypt>,
+    buf: &mut [u8],
+    key_pos: u64,
+) -> Result<([u8; GKCRYPT_GMAC_SIZE], [u8; GKCRYPT_GMAC_SIZE])> {
     if buf.is_empty() {
         return Err(Error::BufferTooSmall);
     }
@@ -653,9 +718,15 @@ pub fn packet_mac(crypt: Option<&mut GkCrypt>, buf: &mut [u8], key_pos: u64) -> 
 
     let mut new_mac = [0u8; GKCRYPT_GMAC_SIZE];
     if let Some(crypt) = crypt {
-        let zero_key_pos = base_type == PacketType::Control as u8 || base_type == PacketType::Congestion as u8;
+        let zero_key_pos =
+            base_type == PacketType::Control as u8 || base_type == PacketType::Congestion as u8;
         let saved = if zero_key_pos {
-            let s = [buf[key_pos_offset], buf[key_pos_offset + 1], buf[key_pos_offset + 2], buf[key_pos_offset + 3]];
+            let s = [
+                buf[key_pos_offset],
+                buf[key_pos_offset + 1],
+                buf[key_pos_offset + 2],
+                buf[key_pos_offset + 3],
+            ];
             buf[key_pos_offset..key_pos_offset + 4].fill(0);
             Some(s)
         } else {
@@ -754,18 +825,19 @@ mod tests {
     #[test]
     fn v9_av_packet_parse_chiaki_vector() {
         let packet: [u8; 174] = [
-            0x2, 0x0, 0x2d, 0x0, 0x5, 0x0, 0xc0, 0x1c, 0x1, 0x3, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0xe4,
-            0x10, 0x3, 0x67, 0x0, 0x29, 0xf3, 0x2f, 0x98, 0xf6, 0x99, 0x82, 0x83, 0x78, 0xdb, 0x29,
-            0x43, 0xa9, 0xe5, 0x88, 0xf2, 0x11, 0x4, 0x20, 0xe6, 0x20, 0x96, 0xe9, 0x6, 0xee, 0xd,
-            0x27, 0xa1, 0x83, 0x82, 0x88, 0xe6, 0x21, 0x49, 0x2, 0x75, 0x74, 0x32, 0x5b, 0xf6, 0xe9,
-            0xdc, 0x93, 0xea, 0x31, 0x88, 0xd, 0x2b, 0x4b, 0x34, 0xf9, 0xec, 0x1b, 0x26, 0xcc, 0xbb,
-            0xbb, 0x81, 0xf2, 0xd9, 0x2d, 0x8e, 0xa1, 0xb9, 0xe2, 0xb3, 0xca, 0xb2, 0x7d, 0xa3, 0x31,
-            0xf0, 0x42, 0xb7, 0xb6, 0x1e, 0x8f, 0x6d, 0xa2, 0x70, 0x46, 0xfd, 0x7e, 0x9b, 0x60, 0x85,
-            0xb0, 0xed, 0x4f, 0x20, 0xb5, 0x1, 0x71, 0xa9, 0xaa, 0x18, 0x6b, 0x2a, 0x90, 0xf3, 0xa7,
-            0x84, 0x36, 0xfd, 0x6d, 0x14, 0x83, 0x68, 0xa3, 0x9b, 0x3a, 0xc8, 0xd4, 0x3a, 0x31, 0xa0,
-            0x9b, 0x61, 0xde, 0xa7, 0xed, 0x46, 0xb4, 0xa3, 0xdf, 0x3f, 0x44, 0x8f, 0xad, 0x64, 0x9,
-            0xfc, 0x7a, 0xe7, 0x24, 0xf0, 0xd2, 0x42, 0xd3, 0x57, 0x5a, 0x76, 0x0, 0xc5, 0xe0, 0x93,
-            0xa9, 0xf5, 0x32, 0x5d, 0xee, 0xf7, 0x9d,
+            0x2, 0x0, 0x2d, 0x0, 0x5, 0x0, 0xc0, 0x1c, 0x1, 0x3, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+            0xe4, 0x10, 0x3, 0x67, 0x0, 0x29, 0xf3, 0x2f, 0x98, 0xf6, 0x99, 0x82, 0x83, 0x78, 0xdb,
+            0x29, 0x43, 0xa9, 0xe5, 0x88, 0xf2, 0x11, 0x4, 0x20, 0xe6, 0x20, 0x96, 0xe9, 0x6, 0xee,
+            0xd, 0x27, 0xa1, 0x83, 0x82, 0x88, 0xe6, 0x21, 0x49, 0x2, 0x75, 0x74, 0x32, 0x5b, 0xf6,
+            0xe9, 0xdc, 0x93, 0xea, 0x31, 0x88, 0xd, 0x2b, 0x4b, 0x34, 0xf9, 0xec, 0x1b, 0x26,
+            0xcc, 0xbb, 0xbb, 0x81, 0xf2, 0xd9, 0x2d, 0x8e, 0xa1, 0xb9, 0xe2, 0xb3, 0xca, 0xb2,
+            0x7d, 0xa3, 0x31, 0xf0, 0x42, 0xb7, 0xb6, 0x1e, 0x8f, 0x6d, 0xa2, 0x70, 0x46, 0xfd,
+            0x7e, 0x9b, 0x60, 0x85, 0xb0, 0xed, 0x4f, 0x20, 0xb5, 0x1, 0x71, 0xa9, 0xaa, 0x18,
+            0x6b, 0x2a, 0x90, 0xf3, 0xa7, 0x84, 0x36, 0xfd, 0x6d, 0x14, 0x83, 0x68, 0xa3, 0x9b,
+            0x3a, 0xc8, 0xd4, 0x3a, 0x31, 0xa0, 0x9b, 0x61, 0xde, 0xa7, 0xed, 0x46, 0xb4, 0xa3,
+            0xdf, 0x3f, 0x44, 0x8f, 0xad, 0x64, 0x9, 0xfc, 0x7a, 0xe7, 0x24, 0xf0, 0xd2, 0x42,
+            0xd3, 0x57, 0x5a, 0x76, 0x0, 0xc5, 0xe0, 0x93, 0xa9, 0xf5, 0x32, 0x5d, 0xee, 0xf7,
+            0x9d,
         ];
         let mut ks = KeyState::new();
         let p = parse_av_packet_v9(&mut ks, &packet).unwrap();
@@ -873,7 +945,15 @@ mod tests {
         let tag_local = 0x01020304u32;
         let mut packet = vec![0u8; 1 + 16 + 0x10 + 0x20];
         packet[0] = 0;
-        write_message_header(&mut packet[1..], tag_local, 0, chunk_type::INIT_ACK, 0, 0x30).unwrap();
+        write_message_header(
+            &mut packet[1..],
+            tag_local,
+            0,
+            chunk_type::INIT_ACK,
+            0,
+            0x30,
+        )
+        .unwrap();
         let pl = &mut packet[17..];
         pl[0..4].copy_from_slice(&0x99887766u32.to_be_bytes());
         pl[4..8].copy_from_slice(&0x19000u32.to_be_bytes());
@@ -893,11 +973,19 @@ mod tests {
         // COOKIE_ACK
         let mut ack_pkt = vec![0u8; 1 + 16];
         ack_pkt[0] = 0;
-        write_message_header(&mut ack_pkt[1..], tag_local, 0, chunk_type::COOKIE_ACK, 0, 0).unwrap();
+        write_message_header(
+            &mut ack_pkt[1..],
+            tag_local,
+            0,
+            chunk_type::COOKIE_ACK,
+            0,
+            0,
+        )
+        .unwrap();
         assert_eq_cookie_ack(&ack_pkt, tag_local, &mut ks, true);
         // A repeated INIT_ACK is reported as "not a cookie ack".
         ack_pkt[13] = chunk_type::INIT_ACK;
-        assert_eq!(parse_cookie_ack(&ack_pkt, tag_local, &mut ks).unwrap(), false);
+        assert!(!parse_cookie_ack(&ack_pkt, tag_local, &mut ks).unwrap());
     }
 
     fn assert_eq_cookie_ack(pkt: &[u8], tag: u32, ks: &mut KeyState, expected: bool) {
@@ -938,7 +1026,14 @@ mod tests {
 
     #[test]
     fn congestion_and_feedback_packets() {
-        let c = build_congestion(&CongestionPacket { word_0: 0x1234, received: 0x0102, lost: 3 }, 0xaabbccdd);
+        let c = build_congestion(
+            &CongestionPacket {
+                word_0: 0x1234,
+                received: 0x0102,
+                lost: 3,
+            },
+            0xaabbccdd,
+        );
         assert_eq!(c[0], PacketType::Congestion as u8);
         assert_eq!(&c[1..3], &0x1234u16.to_be_bytes());
         assert_eq!(&c[3..5], &0x0102u16.to_be_bytes());

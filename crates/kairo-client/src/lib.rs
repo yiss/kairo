@@ -39,6 +39,7 @@
 
 pub mod config;
 mod ctrl;
+pub mod gamepad;
 pub mod ops;
 pub mod psn;
 pub mod psn_holepunch;
@@ -48,11 +49,11 @@ mod stream;
 pub mod upnp;
 
 pub use config::{ConnectConfig, Credentials, PsnConnectConfig};
-pub use ops::{probe_session, register, ProbeResult};
-pub use senkusha::{probe as probe_senkusha, SenkushaResult};
 pub use kairo_protocol::receiver::{AudioEvent, VideoEvent, VideoProfileHeader};
 pub use kairo_protocol::tkproto::ConnectionQualityPayload;
-pub use session::{Command, Event, Session};
+pub use ops::{ProbeResult, probe_session, register};
+pub use senkusha::{SenkushaResult, probe as probe_senkusha};
+pub use session::{Command, Event, Session, TriggerEffects};
 
 /// Errors surfaced synchronously by [`Session::connect`].
 pub use kairo_core::Error;

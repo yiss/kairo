@@ -35,8 +35,16 @@ impl LaunchSpec<'_> {
         let (adaptive, codec, dynamic_range) = if self.target.is_ps5() {
             (
                 ",\"adaptiveStreamMode\": \"resize\"",
-                if self.codec.is_h265() { "\"videoCodec\":\"hevc\"," } else { "\"videoCodec\":\"avc\"," },
-                if self.codec.is_hdr() { "\"dynamicRange\":\"HDR\"," } else { "\"dynamicRange\":\"SDR\"," },
+                if self.codec.is_h265() {
+                    "\"videoCodec\":\"hevc\","
+                } else {
+                    "\"videoCodec\":\"avc\","
+                },
+                if self.codec.is_hdr() {
+                    "\"dynamicRange\":\"HDR\","
+                } else {
+                    "\"dynamicRange\":\"SDR\","
+                },
             )
         } else {
             ("", "", "")
@@ -96,8 +104,12 @@ mod tests {
     fn ps5_launchspec_has_codec_extras() {
         let mut s = spec(Target::Ps5_1);
         let json = s.to_json().unwrap();
-        assert!(json.contains("\"audioEncoderProfile\":\"audio1\",\"adaptiveStreamMode\": \"resize\"}"));
-        assert!(json.contains(",\"videoCodec\":\"avc\",\"dynamicRange\":\"SDR\",\"handshakeKey\":"));
+        assert!(
+            json.contains("\"audioEncoderProfile\":\"audio1\",\"adaptiveStreamMode\": \"resize\"}")
+        );
+        assert!(
+            json.contains(",\"videoCodec\":\"avc\",\"dynamicRange\":\"SDR\",\"handshakeKey\":")
+        );
         s.codec = Codec::H265Hdr;
         let json = s.to_json().unwrap();
         assert!(json.contains("\"videoCodec\":\"hevc\",\"dynamicRange\":\"HDR\","));

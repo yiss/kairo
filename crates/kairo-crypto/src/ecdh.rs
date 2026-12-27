@@ -49,7 +49,9 @@ pub struct Ecdh {
 impl Ecdh {
     /// Generate a fresh random key pair from the OS CSPRNG.
     pub fn generate() -> Self {
-        Self { secret: SecretKey::random(&mut OsRng) }
+        Self {
+            secret: SecretKey::random(&mut OsRng),
+        }
     }
 
     /// Deterministically construct from a 32-byte private scalar (tests).
@@ -67,7 +69,10 @@ impl Ecdh {
     }
 
     /// Public key and its handshake signature, as sent in BIG.
-    pub fn local_pub_key(&self, handshake_key: &[u8; 16]) -> ([u8; ECDH_PUBLIC_KEY_SIZE], [u8; ECDH_SIG_SIZE]) {
+    pub fn local_pub_key(
+        &self,
+        handshake_key: &[u8; 16],
+    ) -> ([u8; ECDH_PUBLIC_KEY_SIZE], [u8; ECDH_SIG_SIZE]) {
         let pubkey = self.public_key();
         let sig = sign_pubkey(handshake_key, &pubkey);
         (pubkey, sig)
@@ -157,7 +162,10 @@ mod tests {
         let ecdh = Ecdh::generate();
         let mut bad = REMOTE_PUBLIC_KEY_SIG;
         bad[0] ^= 1;
-        assert!(ecdh.derive_secret(&REMOTE_PUBLIC_KEY, &HANDSHAKE_KEY, &bad).is_err());
+        assert!(
+            ecdh.derive_secret(&REMOTE_PUBLIC_KEY, &HANDSHAKE_KEY, &bad)
+                .is_err()
+        );
     }
 
     #[test]
@@ -168,6 +176,9 @@ mod tests {
         let (pa, sa) = a.local_pub_key(&hk);
         let (pb, sb) = b.local_pub_key(&hk);
         assert_eq!(pa.len(), 65);
-        assert_eq!(a.derive_secret(&pb, &hk, &sb).unwrap(), b.derive_secret(&pa, &hk, &sa).unwrap());
+        assert_eq!(
+            a.derive_secret(&pb, &hk, &sb).unwrap(),
+            b.derive_secret(&pa, &hk, &sa).unwrap()
+        );
     }
 }

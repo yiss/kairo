@@ -84,7 +84,10 @@ struct BitReader {
 
 impl BitReader {
     fn new(rbsp: Vec<u8>) -> Self {
-        Self { data: rbsp, bitpos: 0 }
+        Self {
+            data: rbsp,
+            bitpos: 0,
+        }
     }
 
     fn bits_left(&self) -> usize {
@@ -144,7 +147,11 @@ pub struct Bitstream {
 
 impl Bitstream {
     pub fn new(codec: Codec) -> Self {
-        Self { codec, log2_max_frame_num_minus4: 0, log2_max_pic_order_cnt_lsb_minus4: 0 }
+        Self {
+            codec,
+            log2_max_frame_num_minus4: 0,
+            log2_max_pic_order_cnt_lsb_minus4: 0,
+        }
     }
 
     pub fn codec(&self) -> Codec {
@@ -184,7 +191,10 @@ impl Bitstream {
         r.skip(8).ok_or(Error::BufferTooSmall)?; // constraint flags + reserved
         r.skip(8).ok_or(Error::BufferTooSmall)?; // level_idc
         r.ue().ok_or(Error::BufferTooSmall)?; // seq_parameter_set_id
-        if matches!(profile_idc, 100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135) {
+        if matches!(
+            profile_idc,
+            100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+        ) {
             if r.ue().ok_or(Error::BufferTooSmall)? == 3 {
                 r.skip(1).ok_or(Error::BufferTooSmall)?; // separate_colour_plane_flag
             }
@@ -206,7 +216,9 @@ impl Bitstream {
     fn header_h265(&mut self, data: &[u8]) -> Result<()> {
         let mut pos = 0usize;
         loop {
-            let nal_off = find_nal_start(&data[pos..]).map(|o| pos + o).ok_or(Error::InvalidData)?;
+            let nal_off = find_nal_start(&data[pos..])
+                .map(|o| pos + o)
+                .ok_or(Error::InvalidData)?;
             let nal = &data[nal_off..];
             if nal.len() < 2 {
                 return Err(Error::BufferTooSmall);
@@ -226,7 +238,8 @@ impl Bitstream {
             r.skip(8).ok_or(Error::BufferTooSmall)?;
             // general profile/tier/idc (8), compatibility flags (32),
             // constraint flags (4), reserved (32+11+1), level_idc (8)
-            r.skip(8 + 32 + 4 + 32 + 11 + 1 + 8).ok_or(Error::BufferTooSmall)?;
+            r.skip(8 + 32 + 4 + 32 + 11 + 1 + 8)
+                .ok_or(Error::BufferTooSmall)?;
             r.ue().ok_or(Error::BufferTooSmall)?; // sps_seq_parameter_set_id
             if r.ue().ok_or(Error::BufferTooSmall)? == 3 {
                 r.skip(1).ok_or(Error::BufferTooSmall)?; // separate_colour_plane_flag
@@ -266,11 +279,15 @@ impl Bitstream {
             2 | 7 => SliceType::I,
             _ => SliceType::Unknown,
         };
-        let mut info = SliceInfo { slice_type, reference_frame: 0xff };
+        let mut info = SliceInfo {
+            slice_type,
+            reference_frame: 0xff,
+        };
         if nal_unit_type == 1 {
             info.reference_frame = 0;
             r.ue().ok_or(Error::BufferTooSmall)?; // pic_parameter_set_id
-            r.skip(self.log2_max_frame_num_minus4 + 4).ok_or(Error::BufferTooSmall)?; // frame_num
+            r.skip(self.log2_max_frame_num_minus4 + 4)
+                .ok_or(Error::BufferTooSmall)?; // frame_num
             if r.u(1).ok_or(Error::BufferTooSmall)? == 1 {
                 // num_ref_idx_active_override_flag
                 if r.u(1).ok_or(Error::BufferTooSmall)? == 1 {
@@ -325,9 +342,13 @@ impl Bitstream {
             2 => SliceType::I,
             _ => SliceType::Unknown,
         };
-        let mut info = SliceInfo { slice_type, reference_frame: 0xff };
+        let mut info = SliceInfo {
+            slice_type,
+            reference_frame: 0xff,
+        };
         if nal_unit_type == 1 {
-            r.skip(self.log2_max_pic_order_cnt_lsb_minus4 + 4).ok_or(Error::BufferTooSmall)?; // slice_pic_order_cnt_lsb
+            r.skip(self.log2_max_pic_order_cnt_lsb_minus4 + 4)
+                .ok_or(Error::BufferTooSmall)?; // slice_pic_order_cnt_lsb
             if r.u(1).ok_or(Error::BufferTooSmall)? == 0 {
                 // short_term_ref_pic_set_sps_flag == 0
                 let num_negative_pics = r.ue().ok_or(Error::BufferTooSmall)?;

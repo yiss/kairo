@@ -135,8 +135,11 @@ pub fn field(fields: &[(u32, Value)], number: u32) -> Option<&Value> {
     fields.iter().find(|(n, _)| *n == number).map(|(_, v)| v)
 }
 
-pub fn all_fields<'a>(fields: &'a [(u32, Value)], number: u32) -> impl Iterator<Item = &'a Value> {
-    fields.iter().filter(move |(n, _)| *n == number).map(|(_, v)| v)
+pub fn all_fields(fields: &[(u32, Value)], number: u32) -> impl Iterator<Item = &Value> {
+    fields
+        .iter()
+        .filter(move |(n, _)| *n == number)
+        .map(|(_, v)| v)
 }
 
 /// Protobuf encoder writing into a `Vec<u8>`.
@@ -368,18 +371,38 @@ pub enum Message {
     Bang(BangPayload),
     Info(InfoPayload),
     Heartbeat,
-    PacketLoss { start: u32, end: u32, packets_received: u32 },
-    CorruptFrame { start: u32, end: u32 },
-    Disconnect { reason: String },
+    PacketLoss {
+        start: u32,
+        end: u32,
+        packets_received: u32,
+    },
+    CorruptFrame {
+        start: u32,
+        end: u32,
+    },
+    Disconnect {
+        reason: String,
+    },
     Senkusha(SenkushaPayload),
     StreamInfo(StreamInfoPayload),
     StreamInfoAck,
     ConnectionQuality(ConnectionQualityPayload),
-    ControllerConnection { connected: bool, controller_type: u32 },
-    ClientInfo { session_key: String, gcm_tag: Option<u32>, key_pos: Option<u32> },
+    ControllerConnection {
+        connected: bool,
+        controller_type: u32,
+    },
+    ClientInfo {
+        session_key: String,
+        gcm_tag: Option<u32>,
+        key_pos: Option<u32>,
+    },
     IdrRequest,
-    TakionProtocolRequest { versions: Vec<u32> },
-    TakionProtocolRequestAck { version: Option<u32> },
+    TakionProtocolRequest {
+        versions: Vec<u32>,
+    },
+    TakionProtocolRequestAck {
+        version: Option<u32>,
+    },
     /// Any payload type we do not model (or a message without payload).
     Other(u32),
 }
@@ -393,17 +416,28 @@ pub fn decode_message(buf: &[u8]) -> Result<Message> {
     let payload = match msg_type {
         msg_type::BIG => Message::Big,
         msg_type::BANG => {
-            let sub = field(&fields, 3).and_then(Value::as_bytes).ok_or(Error::InvalidData)?;
+            let sub = field(&fields, 3)
+                .and_then(Value::as_bytes)
+                .ok_or(Error::InvalidData)?;
             let f = parse_fields(sub)?;
             Message::Bang(BangPayload {
                 server_version: field(&f, 1).and_then(Value::as_u32).unwrap_or(0),
                 token: field(&f, 2).and_then(Value::as_u32).unwrap_or(0),
                 encrypted_key_accepted: field(&f, 3).and_then(Value::as_bool).unwrap_or(false),
                 version_accepted: field(&f, 4).and_then(Value::as_bool).unwrap_or(false),
-                session_key: field(&f, 5).and_then(Value::as_str).unwrap_or("").to_string(),
+                session_key: field(&f, 5)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 server_version_string: field(&f, 7).and_then(Value::as_str).map(str::to_string),
-                ecdh_pub_key: field(&f, 8).and_then(Value::as_bytes).unwrap_or(&[]).to_vec(),
-                ecdh_sig: field(&f, 9).and_then(Value::as_bytes).unwrap_or(&[]).to_vec(),
+                ecdh_pub_key: field(&f, 8)
+                    .and_then(Value::as_bytes)
+                    .unwrap_or(&[])
+                    .to_vec(),
+                ecdh_sig: field(&f, 9)
+                    .and_then(Value::as_bytes)
+                    .unwrap_or(&[])
+                    .to_vec(),
             })
         }
         msg_type::INFO => {
@@ -448,7 +482,10 @@ pub fn decode_message(buf: &[u8]) -> Result<Message> {
             let sub = field(&fields, 10).and_then(Value::as_bytes).unwrap_or(&[]);
             let f = parse_fields(sub)?;
             Message::Disconnect {
-                reason: field(&f, 1).and_then(Value::as_str).unwrap_or("").to_string(),
+                reason: field(&f, 1)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
             }
         }
         msg_type::SENKUSHA => {
@@ -477,7 +514,12 @@ pub fn decode_message(buf: &[u8]) -> Result<Message> {
                     mtu_down: field(&mf, 4).and_then(Value::as_u32),
                 })
             });
-            Message::Senkusha(SenkushaPayload { command, echo_state, mtu_command, client_mtu_command })
+            Message::Senkusha(SenkushaPayload {
+                command,
+                echo_state,
+                mtu_command,
+                client_mtu_command,
+            })
         }
         msg_type::STREAMINFO => {
             let sub = field(&fields, 15).and_then(Value::as_bytes).unwrap_or(&[]);
@@ -489,13 +531,19 @@ pub fn decode_message(buf: &[u8]) -> Result<Message> {
                     resolutions.push(ResolutionPayload {
                         width: field(&rf, 1).and_then(Value::as_u32).unwrap_or(0),
                         height: field(&rf, 2).and_then(Value::as_u32).unwrap_or(0),
-                        video_header: field(&rf, 3).and_then(Value::as_bytes).unwrap_or(&[]).to_vec(),
+                        video_header: field(&rf, 3)
+                            .and_then(Value::as_bytes)
+                            .unwrap_or(&[])
+                            .to_vec(),
                     });
                 }
             }
             Message::StreamInfo(StreamInfoPayload {
                 resolutions,
-                audio_header: field(&f, 2).and_then(Value::as_bytes).unwrap_or(&[]).to_vec(),
+                audio_header: field(&f, 2)
+                    .and_then(Value::as_bytes)
+                    .unwrap_or(&[])
+                    .to_vec(),
                 start_timeout: field(&f, 3).and_then(Value::as_u32),
                 afk_timeout: field(&f, 4).and_then(Value::as_u32),
                 afk_timeout_disconnect: field(&f, 5).and_then(Value::as_u32),
@@ -527,7 +575,10 @@ pub fn decode_message(buf: &[u8]) -> Result<Message> {
             let sub = field(&fields, 23).and_then(Value::as_bytes).unwrap_or(&[]);
             let f = parse_fields(sub)?;
             Message::ClientInfo {
-                session_key: field(&f, 1).and_then(Value::as_str).unwrap_or("").to_string(),
+                session_key: field(&f, 1)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 gcm_tag: field(&f, 2).and_then(Value::as_u32),
                 key_pos: field(&f, 3).and_then(Value::as_u32),
             }
@@ -556,7 +607,9 @@ pub fn decode_message(buf: &[u8]) -> Result<Message> {
         msg_type::TAKIONPROTOCOLREQUESTACK => {
             let sub = field(&fields, 32).and_then(Value::as_bytes).unwrap_or(&[]);
             let f = parse_fields(sub)?;
-            Message::TakionProtocolRequestAck { version: field(&f, 1).and_then(Value::as_u32) }
+            Message::TakionProtocolRequestAck {
+                version: field(&f, 1).and_then(Value::as_u32),
+            }
         }
         other => Message::Other(other),
     };
@@ -661,7 +714,12 @@ pub fn encode_senkusha_echo(enable: bool) -> Vec<u8> {
 }
 
 /// Encode a `SENKUSHA` message with a CLIENT_MTU_COMMAND (field 5).
-pub fn encode_senkusha_client_mtu(id: u32, mtu_req: u32, state: bool, mtu_down: Option<u32>) -> Vec<u8> {
+pub fn encode_senkusha_client_mtu(
+    id: u32,
+    mtu_req: u32,
+    state: bool,
+    mtu_down: Option<u32>,
+) -> Vec<u8> {
     let mut cmd = Encoder::new();
     cmd.varint_field(1, id as u64);
     cmd.varint_field(2, mtu_req as u64);
@@ -709,9 +767,18 @@ mod tests {
         assert_eq!(field(&sub, 1).and_then(Value::as_u32), Some(9));
         assert_eq!(field(&sub, 2).and_then(Value::as_str), Some("session-id"));
         assert_eq!(field(&sub, 3).and_then(Value::as_str), Some("bGF1bmNo"));
-        assert_eq!(field(&sub, 4).and_then(Value::as_bytes), Some(&[0, 0, 0, 0][..]));
-        assert_eq!(field(&sub, 5).and_then(Value::as_bytes), Some(&[1, 2, 3][..]));
-        assert_eq!(field(&sub, 6).and_then(Value::as_bytes), Some(&[4u8; 32][..]));
+        assert_eq!(
+            field(&sub, 4).and_then(Value::as_bytes),
+            Some(&[0, 0, 0, 0][..])
+        );
+        assert_eq!(
+            field(&sub, 5).and_then(Value::as_bytes),
+            Some(&[1, 2, 3][..])
+        );
+        assert_eq!(
+            field(&sub, 6).and_then(Value::as_bytes),
+            Some(&[4u8; 32][..])
+        );
     }
 
     #[test]
@@ -722,7 +789,9 @@ mod tests {
         assert_eq!(raw[2], 0x52); // field 10, wire type 2
         assert_eq!(
             decode_message(&raw).unwrap(),
-            Message::Disconnect { reason: "Client Disconnecting".into() }
+            Message::Disconnect {
+                reason: "Client Disconnecting".into()
+            }
         );
     }
 
@@ -743,7 +812,9 @@ mod tests {
         msg.varint_field(1, 1);
         msg.message_field(3, bang.bytes());
         let decoded = decode_message(msg.bytes()).unwrap();
-        let Message::Bang(b) = decoded else { panic!("expected bang") };
+        let Message::Bang(b) = decoded else {
+            panic!("expected bang")
+        };
         assert_eq!(b.server_version, 9);
         assert_eq!(b.token, 7);
         assert!(b.encrypted_key_accepted);
@@ -765,7 +836,9 @@ mod tests {
         let mut msg = Encoder::new();
         msg.varint_field(1, msg_type::STREAMINFO as u64);
         msg.message_field(15, info.bytes());
-        let Message::StreamInfo(si) = decode_message(msg.bytes()).unwrap() else { panic!() };
+        let Message::StreamInfo(si) = decode_message(msg.bytes()).unwrap() else {
+            panic!()
+        };
         assert_eq!(si.resolutions.len(), 1);
         assert_eq!(si.resolutions[0].width, 1920);
         assert_eq!(si.resolutions[0].height, 1080);
@@ -785,7 +858,9 @@ mod tests {
         let mut msg = Encoder::new();
         msg.varint_field(1, msg_type::CONNECTIONQUALITY as u64);
         msg.message_field(17, q.bytes());
-        let Message::ConnectionQuality(q) = decode_message(msg.bytes()).unwrap() else { panic!() };
+        let Message::ConnectionQuality(q) = decode_message(msg.bytes()).unwrap() else {
+            panic!()
+        };
         assert_eq!(q.target_bitrate, Some(15000));
         assert_eq!(q.upstream_bitrate, Some(2000));
         assert_eq!(q.upstream_loss, Some(0.25));
@@ -824,11 +899,17 @@ mod tests {
     #[test]
     fn corrupt_frame_and_controller_roundtrip() {
         let raw = encode_corrupt_frame(5, 8);
-        assert_eq!(decode_message(&raw).unwrap(), Message::CorruptFrame { start: 5, end: 8 });
+        assert_eq!(
+            decode_message(&raw).unwrap(),
+            Message::CorruptFrame { start: 5, end: 8 }
+        );
         let raw = encode_controller_connection(true, controller_type::DUALSENSE);
         assert_eq!(
             decode_message(&raw).unwrap(),
-            Message::ControllerConnection { connected: true, controller_type: 6 }
+            Message::ControllerConnection {
+                connected: true,
+                controller_type: 6
+            }
         );
     }
 }

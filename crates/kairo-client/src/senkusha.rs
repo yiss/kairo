@@ -86,12 +86,32 @@ impl<'a> Probe<'a> {
                 return None;
             }
             let remaining = deadline - now;
-            let _ = self.sock.set_read_timeout(Some(remaining.min(Duration::from_millis(20)).max(Duration::from_millis(1))));
+            let _ = self.sock.set_read_timeout(Some(
+                remaining
+                    .min(Duration::from_millis(20))
+                    .max(Duration::from_millis(1)),
+            ));
             match self.sock.recv(&mut self.buf) {
-                Ok(n) if n > 0 => return Some(n),
+                Ok(n) if n > 0 => {
+                    log::debug!(target: "kairo::senkusha", "recv {n} bytes: {:02x?}", &self.buf[..n.min(24)]);
+                    return Some(n);
+                }
                 Ok(_) => continue,
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
-                Err(_) => return None,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
+                            | std::io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    continue;
+                }
+                Err(e) => {
+                    log::debug!(target: "kairo::senkusha", "recv error: {e}");
+                    return None;
+                }
             }
         }
     }
@@ -109,7 +129,9 @@ impl<'a> Probe<'a> {
             self.sock.send(&init)?;
             let deadline = Instant::now() + EXPECT_TIMEOUT;
             while let Some(n) = self.recv_until(deadline) {
-                if let Ok(parsed) = takion::parse_init_ack(&self.buf[..n], self.tag_local, &mut self.key_state) {
+                if let Ok(parsed) =
+                    takion::parse_init_ack(&self.buf[..n], self.tag_local, &mut self.key_state)
+                {
                     ack = Some(parsed);
                     break;
                 }
@@ -129,7 +151,8 @@ impl<'a> Probe<'a> {
             let deadline = Instant::now() + EXPECT_TIMEOUT;
             let mut done = false;
             while let Some(n) = self.recv_until(deadline) {
-                match takion::parse_cookie_ack(&self.buf[..n], self.tag_local, &mut self.key_state) {
+                match takion::parse_cookie_ack(&self.buf[..n], self.tag_local, &mut self.key_state)
+                {
                     Ok(true) => {
                         done = true;
                         break;
@@ -158,7 +181,9 @@ impl<'a> Probe<'a> {
             if PacketType::from_byte(self.buf[0]) != PacketType::Control as u8 || n < 17 {
                 continue;
             }
-            let Ok(msg) = takion::parse_message(&self.buf[1..n], self.tag_local, &mut self.key_state) else {
+            let Ok(msg) =
+                takion::parse_message(&self.buf[1..n], self.tag_local, &mut self.key_state)
+            else {
                 continue;
             };
             if msg.chunk_type == chunk_type::DATA_ACK {
@@ -177,7 +202,9 @@ impl<'a> Probe<'a> {
             if PacketType::from_byte(self.buf[0]) != PacketType::Control as u8 || n < 17 {
                 continue;
             }
-            let Ok(msg) = takion::parse_message(&self.buf[1..n], self.tag_local, &mut self.key_state) else {
+            let Ok(msg) =
+                takion::parse_message(&self.buf[1..n], self.tag_local, &mut self.key_state)
+            else {
                 continue;
             };
             if msg.chunk_type != chunk_type::DATA {
@@ -198,7 +225,11 @@ impl<'a> Probe<'a> {
         false
     }
 
-    fn wait_av(&mut self, deadline: Instant, mut pred: impl FnMut(&AvPacket, &[u8]) -> bool) -> bool {
+    fn wait_av(
+        &mut self,
+        deadline: Instant,
+        mut pred: impl FnMut(&AvPacket, &[u8]) -> bool,
+    ) -> bool {
         while let Some(n) = self.recv_until(deadline) {
             let base = PacketType::from_byte(self.buf[0]);
             if base != PacketType::Video as u8 && base != PacketType::Audio as u8 {
@@ -290,7 +321,11 @@ impl<'a> Probe<'a> {
 
     fn mtu_out_test(&mut self, mtu_in: u32, timeout_ms: u64) -> Result<u32> {
         // Announce our inbound MTU and wait for the console's acknowledgement.
-        self.send_data(1, 8, &tkproto::encode_senkusha_client_mtu(1, mtu_in, true, Some(mtu_in)));
+        self.send_data(
+            1,
+            8,
+            &tkproto::encode_senkusha_client_mtu(1, mtu_in, true, Some(mtu_in)),
+        );
         let got = self.wait_proto(Instant::now() + EXPECT_TIMEOUT, |m| {
             matches!(m, Message::Senkusha(sp)
                 if sp.command == tkproto::senkusha_command::CLIENT_MTU_COMMAND
@@ -354,7 +389,11 @@ impl<'a> Probe<'a> {
         }
 
         // Final Client MTU command (state = false) with acknowledgement.
-        let seq = self.send_data(1, 8, &tkproto::encode_senkusha_client_mtu(2, max, false, Some(mtu_in)));
+        let seq = self.send_data(
+            1,
+            8,
+            &tkproto::encode_senkusha_client_mtu(2, max, false, Some(mtu_in)),
+        );
         let _ = self.wait_data_ack(seq, Instant::now() + EXPECT_TIMEOUT);
         Ok(min)
     }
@@ -368,15 +407,87 @@ pub fn probe(host: &str, target: Target) -> Result<SenkushaResult> {
         .to_socket_addrs()?
         .next()
         .ok_or(Error::InvalidData)?;
-    let bind_addr = if addr.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+    let bind_addr = if addr.is_ipv6() {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    };
     let sock = UdpSocket::bind(bind_addr)?;
     sock.connect(addr)?;
     probe_on_socket(&sock, target)
 }
 
+/// Configure a hole-punched data socket for Takion and discard any leftover
+/// pairing packets. Mirrors chiaki-ng's `chiaki_takion_connect`: set the
+/// receive buffer to `TAKION_A_RWND`, enable DF, and drain the socket for up to
+/// one second (stopping after 200 ms of silence).
+pub(crate) fn prepare_takion_socket(sock: &UdpSocket) {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let fd = sock.as_raw_fd();
+        let rcvbuf: libc::c_int = takion::TAKION_A_RWND as libc::c_int;
+        unsafe {
+            let _ = libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_RCVBUF,
+                &rcvbuf as *const _ as *const libc::c_void,
+                std::mem::size_of_val(&rcvbuf) as libc::socklen_t,
+            );
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let on: libc::c_int = 1;
+            unsafe {
+                let _ = libc::setsockopt(
+                    fd,
+                    libc::IPPROTO_IP,
+                    libc::IP_DONTFRAG,
+                    &on as *const _ as *const libc::c_void,
+                    std::mem::size_of_val(&on) as libc::socklen_t,
+                );
+            }
+        }
+    }
+
+    let max = Duration::from_millis(1000);
+    let idle = Duration::from_millis(200);
+    let started = Instant::now();
+    let mut buf = [0u8; 2048];
+    let _ = sock.set_read_timeout(Some(idle));
+    while started.elapsed() < max {
+        match sock.recv(&mut buf) {
+            Ok(n) => {
+                log::debug!(
+                    target: "kairo::senkusha",
+                    "discarding {n} leftover bytes before Takion handshake: {:02x?}",
+                    &buf[..n.min(24)]
+                );
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => continue,
+            Err(e) => {
+                log::debug!(target: "kairo::senkusha", "drain error: {e}");
+                break;
+            }
+        }
+    }
+}
+
 /// Run the Senkusha probe over an already-connected UDP socket (used for PSN
 /// remote play, where the hole-punched data socket is reused).
 pub fn probe_on_socket(sock: &UdpSocket, _target: Target) -> Result<SenkushaResult> {
+    prepare_takion_socket(sock);
     let mut p = Probe::on_socket(sock)?;
 
     // 1. Protocol version negotiation: offer Takion 9.
@@ -399,7 +510,9 @@ pub fn probe_on_socket(sock: &UdpSocket, _target: Target) -> Result<SenkushaResu
     big_msg.varint_field(1, tkproto::msg_type::BIG as u64);
     big_msg.message_field(2, big.bytes());
     p.send_data(1, 1, big_msg.bytes());
-    let ok = p.wait_proto(Instant::now() + EXPECT_TIMEOUT, |m| matches!(m, Message::Bang(_)));
+    let ok = p.wait_proto(Instant::now() + EXPECT_TIMEOUT, |m| {
+        matches!(m, Message::Bang(_))
+    });
     if !ok {
         return Err(Error::Timeout);
     }
@@ -415,7 +528,11 @@ pub fn probe_on_socket(sock: &UdpSocket, _target: Target) -> Result<SenkushaResu
     // 6. Disconnect.
     let _ = p.send_data(1, 1, &tkproto::encode_disconnect("Client Disconnecting"));
 
-    Ok(SenkushaResult { mtu_in, mtu_out, rtt_us })
+    Ok(SenkushaResult {
+        mtu_in,
+        mtu_out,
+        rtt_us,
+    })
 }
 
 // Keep the AV header constant referenced so the relationship to MTU math is documented.

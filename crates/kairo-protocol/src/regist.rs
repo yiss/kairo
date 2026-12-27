@@ -37,7 +37,11 @@ pub fn request_path(target: Target) -> &'static str {
 ///
 /// Note the duplicated ` HTTP/1.1` on the request line: this is what the
 /// official client (and chiaki) send and what the console expects.
-pub fn build_request_header(target: Target, local_addr: &str, payload_size: usize) -> Result<String> {
+pub fn build_request_header(
+    target: Target,
+    local_addr: &str,
+    payload_size: usize,
+) -> Result<String> {
     let mut s = format!(
         "POST {} HTTP/1.1\r\n HTTP/1.1\r\nHOST: {}\r\nUser-Agent: remoteplay Windows\r\nConnection: close\r\nContent-Length: {}\r\n",
         request_path(target),
@@ -103,8 +107,15 @@ pub fn build_request_payload(
         }
         RegistIdentity::AccountId(account_id) => {
             let account_b64 = base64::engine::general_purpose::STANDARD.encode(account_id);
-            let client_type = if target < Target::Ps4_10 { CLIENT_TYPE_PS4_PRE10 } else { CLIENT_TYPE };
-            format!("Client-Type: {}\r\nNp-AccountId: {}\r\n", client_type, account_b64)
+            let client_type = if target < Target::Ps4_10 {
+                CLIENT_TYPE_PS4_PRE10
+            } else {
+                CLIENT_TYPE
+            };
+            format!(
+                "Client-Type: {}\r\nNp-AccountId: {}\r\n",
+                client_type, account_b64
+            )
         }
     };
     let mut inner = inner.into_bytes();
@@ -127,17 +138,24 @@ pub fn build_psn_request_payload(
     account_id: &[u8; 8],
 ) -> Result<(Vec<u8>, Rpcrypt)> {
     if target < Target::Ps4_10 {
-        return Err(Error::NotSupported("PSN registration requires PS4 >= 10 or PS5".into()));
+        return Err(Error::NotSupported(
+            "PSN registration requires PS4 >= 10 or PS5".into(),
+        ));
     }
     let mut buf = vec![b'A'; PAYLOAD_PREFIX_LEN];
     let key_0_off = (buf[0x18d] & 0x1f) as usize;
     let key_1_off = (buf[0] >> 3) as usize;
-    let crypt = Rpcrypt::init_regist_psn(target, ambassador, key_0_off, custom_data1, data1, data2)?;
+    let crypt =
+        Rpcrypt::init_regist_psn(target, ambassador, key_0_off, custom_data1, data1, data2)?;
     let aeropause = rpcrypt::aeropause_psn(target, key_1_off, ambassador)?;
     buf[0xc7..0xcf].copy_from_slice(&aeropause[8..16]);
     buf[0x191..0x199].copy_from_slice(&aeropause[0..8]);
     let account_b64 = base64::engine::general_purpose::STANDARD.encode(account_id);
-    let mut inner = format!("Client-Type: {}\r\nNp-AccountId: {}\r\n", CLIENT_TYPE, account_b64).into_bytes();
+    let mut inner = format!(
+        "Client-Type: {}\r\nNp-AccountId: {}\r\n",
+        CLIENT_TYPE, account_b64
+    )
+    .into_bytes();
     crypt.encrypt_in_place(0, &mut inner);
     buf.extend_from_slice(&inner);
     Ok((buf, crypt))
@@ -191,9 +209,15 @@ impl RegisteredHost {
 }
 
 /// Parse and validate the decrypted registration response header block.
-pub fn parse_response_headers(target: Target, headers: &[(String, String)]) -> Result<RegisteredHost> {
+pub fn parse_response_headers(
+    target: Target,
+    headers: &[(String, String)],
+) -> Result<RegisteredHost> {
     let ps5 = target.is_ps5();
-    let mut host = RegisteredHost { target, ..Default::default() };
+    let mut host = RegisteredHost {
+        target,
+        ..Default::default()
+    };
     let mut regist_key_found = false;
     let mut key_found = false;
     let mut mac_found = false;
@@ -206,11 +230,21 @@ pub fn parse_response_headers(target: Target, headers: &[(String, String)]) -> R
             "AP-Name" => host.ap_name = Some(value.clone()),
             "PS5-Nickname" if ps5 => host.server_nickname = Some(value.clone()),
             "PS4-Nickname" if !ps5 => host.server_nickname = Some(value.clone()),
-            k if k == if ps5 { "PS5-RegistKey" } else { "PS4-RegistKey" } => {
+            k if k
+                == if ps5 {
+                    "PS5-RegistKey"
+                } else {
+                    "PS4-RegistKey"
+                } =>
+            {
+                // PS5 sends an 8-byte key (16 hex chars); chiaki zero-pads it
+                // to the full 16-byte session auth size.
                 if let Ok(bytes) = kairo_crypto::hex_decode(value.trim())
-                    && bytes.len() == 16
+                    && !bytes.is_empty()
+                    && bytes.len() <= 16
                 {
-                    host.rp_regist_key.copy_from_slice(&bytes);
+                    host.rp_regist_key = [0u8; 16];
+                    host.rp_regist_key[..bytes.len()].copy_from_slice(&bytes);
                     regist_key_found = true;
                 }
             }
@@ -257,14 +291,31 @@ mod tests {
         let data1 = [0x55u8; 16];
         let data2 = [0x66u8; 16];
         let account = [1u8, 2, 3, 4, 5, 6, 7, 8];
-        let (payload, _crypt) =
-            build_psn_request_payload(Target::Ps5_1, &ambassador, &custom, &data1, &data2, &account).unwrap();
+        let (payload, _crypt) = build_psn_request_payload(
+            Target::Ps5_1,
+            &ambassador,
+            &custom,
+            &data1,
+            &data2,
+            &account,
+        )
+        .unwrap();
         assert!(payload.len() > PAYLOAD_PREFIX_LEN);
         let key_1_off = b'A' as usize >> 3;
         let aeropause = rpcrypt::aeropause_psn(Target::Ps5_1, key_1_off, &ambassador).unwrap();
         assert_eq!(&payload[0xc7..0xcf], &aeropause[8..16]);
         assert_eq!(&payload[0x191..0x199], &aeropause[0..8]);
-        assert!(build_psn_request_payload(Target::Ps4_9, &ambassador, &custom, &data1, &data2, &account).is_err());
+        assert!(
+            build_psn_request_payload(
+                Target::Ps4_9,
+                &ambassador,
+                &custom,
+                &data1,
+                &data2,
+                &account
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -287,7 +338,13 @@ mod tests {
     #[test]
     fn payload_has_expected_size_and_aeropause_fields() {
         let ambassador = [0x11u8; 16];
-        let (payload, crypt) = build_request_payload(Target::Ps4_10, &ambassador, 12345678, RegistIdentity::AccountId(&[0u8; 8])).unwrap();
+        let (payload, crypt) = build_request_payload(
+            Target::Ps4_10,
+            &ambassador,
+            12345678,
+            RegistIdentity::AccountId(&[0u8; 8]),
+        )
+        .unwrap();
         assert!(payload.len() > 0x1e0);
         // Fields at 0xc7..0xcf and 0x191..0x199 are the aeropause halves.
         let key_1_off = (b'A' >> 3) as usize;
@@ -306,7 +363,13 @@ mod tests {
     #[test]
     fn pre10_payload_uses_fixed_offsets() {
         let ambassador = [0x42u8; 16];
-        let (payload, crypt) = build_request_payload(Target::Ps4_9, &ambassador, 0x12345678, RegistIdentity::OnlineId("test_user")).unwrap();
+        let (payload, crypt) = build_request_payload(
+            Target::Ps4_9,
+            &ambassador,
+            0x12345678,
+            RegistIdentity::OnlineId("test_user"),
+        )
+        .unwrap();
         let expected = aeropause_ps4_pre10(&ambassador);
         assert_eq!(&payload[0x11c..0x12c], &expected);
         let mut inner = payload[0x1e0..].to_vec();
@@ -318,9 +381,15 @@ mod tests {
     #[test]
     fn parse_registration_response() {
         let headers = vec![
-            ("PS4-RegistKey".to_string(), "00112233445566778899aabbccddeeff".to_string()),
+            (
+                "PS4-RegistKey".to_string(),
+                "00112233445566778899aabbccddeeff".to_string(),
+            ),
             ("RP-KeyType".to_string(), "2".to_string()),
-            ("RP-Key".to_string(), "ffeeddccbbaa99887766554433221100".to_string()),
+            (
+                "RP-Key".to_string(),
+                "ffeeddccbbaa99887766554433221100".to_string(),
+            ),
             ("PS4-Mac".to_string(), "aabbccddeeff".to_string()),
             ("PS4-Nickname".to_string(), "Living Room".to_string()),
         ];
@@ -334,8 +403,14 @@ mod tests {
         assert_eq!(host.wakeup_credential(), 0x0011223344556677);
 
         // Missing fields are rejected.
-        assert_eq!(parse_response_headers(Target::Ps4_10, &headers[..1]), Err(Error::InvalidResponse));
+        assert_eq!(
+            parse_response_headers(Target::Ps4_10, &headers[..1]),
+            Err(Error::InvalidResponse)
+        );
         // PS5 headers require PS5-* names.
-        assert_eq!(parse_response_headers(Target::Ps5_1, &headers), Err(Error::InvalidResponse));
+        assert_eq!(
+            parse_response_headers(Target::Ps5_1, &headers),
+            Err(Error::InvalidResponse)
+        );
     }
 }

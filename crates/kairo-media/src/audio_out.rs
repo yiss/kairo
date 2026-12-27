@@ -29,7 +29,10 @@ struct PcmQueue {
 impl PcmQueue {
     fn new(sample_rate: u32, channels: u16) -> Arc<Self> {
         Arc::new(Self {
-            samples: Mutex::new(VecDeque::with_capacity(max_queue_samples(sample_rate, channels))),
+            samples: Mutex::new(VecDeque::with_capacity(max_queue_samples(
+                sample_rate,
+                channels,
+            ))),
             space: Condvar::new(),
             max: max_queue_samples(sample_rate, channels),
             stopped: AtomicBool::new(false),
@@ -101,7 +104,10 @@ pub fn open_default_output(sample_rate: u32, channels: u16) -> (Box<dyn AudioSin
                 target: "kairo::audio",
                 "audio output unavailable ({e}); decoded audio will be discarded"
             );
-            (Box::new(NullAudioSink::default()), "null (no audio output device)".into())
+            (
+                Box::new(NullAudioSink::default()),
+                "null (no audio output device)".into(),
+            )
         }
     }
 }
@@ -110,10 +116,17 @@ fn try_open_cpal(sample_rate: u32, channels: u16) -> Result<(CpalSink, String), 
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
     let host = cpal::default_host();
-    let device = host.default_output_device().ok_or_else(|| "no default output device".to_string())?;
-    let supported = device.default_output_config().map_err(|e| format!("no output config: {e}"))?;
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| "no default output device".to_string())?;
+    let supported = device
+        .default_output_config()
+        .map_err(|e| format!("no output config: {e}"))?;
     let format = supported.sample_format();
-    let device_name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "default output".into());
+    let device_name = device
+        .description()
+        .map(|d| d.name().to_string())
+        .unwrap_or_else(|_| "default output".into());
     let config = cpal::StreamConfig {
         channels,
         sample_rate,
@@ -130,7 +143,12 @@ fn try_open_cpal(sample_rate: u32, channels: u16) -> Result<(CpalSink, String), 
         ($t:ty) => {{
             let q = queue.clone();
             device
-                .build_output_stream::<$t, _, _>(config, move |data: &mut [$t], _| q.fill(data), err_fn, None)
+                .build_output_stream::<$t, _, _>(
+                    config,
+                    move |data: &mut [$t], _| q.fill(data),
+                    err_fn,
+                    None,
+                )
                 .map_err(|e| format!("build output stream: {e}"))?
         }};
     }
@@ -144,12 +162,20 @@ fn try_open_cpal(sample_rate: u32, channels: u16) -> Result<(CpalSink, String), 
         cpal::SampleFormat::U8 => build!(u8),
         other => return Err(format!("unsupported sample format {other:?}")),
     };
-    stream.play().map_err(|e| format!("start output stream: {e}"))?;
+    stream
+        .play()
+        .map_err(|e| format!("start output stream: {e}"))?;
     log::info!(
         target: "kairo::audio",
         "audio output: {device_name} ({sample_rate} Hz, {channels} ch, {format:?})"
     );
-    Ok((CpalSink { queue, _stream: stream }, format!("cpal · {device_name}")))
+    Ok((
+        CpalSink {
+            queue,
+            _stream: stream,
+        },
+        format!("cpal · {device_name}"),
+    ))
 }
 
 /// A silent sink that can be used when audio output is disabled.

@@ -61,14 +61,16 @@ pub const STUN_SERVERS: &[(&str, u16)] = &[
     ("stun4.l.google.com", 19305),
 ];
 
-pub const DEVICE_LIST_URL_FMT: &str =
-    "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/clients?platform=%s&includeFields=device&limit=10&offset=0";
-pub const WS_FQDN_API_URL: &str =
-    "https://mobile-pushcl.np.communication.playstation.net/np/serveraddr?version=2.1&fields=keepAliveStatus&keepAliveStatusType=3";
-pub const SESSION_CREATE_URL: &str = "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions";
-pub const SESSION_VIEW_URL: &str = "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions?view=v1.0";
-pub const USER_PROFILE_URL: &str = "https://asm.np.community.playstation.net/asm/v1/apps/me/baseUrls/userProfile";
-pub const SESSION_COMMAND_URL: &str = "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/commands";
+pub const DEVICE_LIST_URL_FMT: &str = "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/clients?platform=%s&includeFields=device&limit=10&offset=0";
+pub const WS_FQDN_API_URL: &str = "https://mobile-pushcl.np.communication.playstation.net/np/serveraddr?version=2.1&fields=keepAliveStatus&keepAliveStatusType=3";
+pub const SESSION_CREATE_URL: &str =
+    "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions";
+pub const SESSION_VIEW_URL: &str =
+    "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions?view=v1.0";
+pub const USER_PROFILE_URL: &str =
+    "https://asm.np.community.playstation.net/asm/v1/apps/me/baseUrls/userProfile";
+pub const SESSION_COMMAND_URL: &str =
+    "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/commands";
 
 /// Console generation for PSN remote play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,11 +133,15 @@ pub fn wakeup_url(base_url: &str, account_id: i64) -> String {
 }
 
 pub fn session_message_url(session_id: &str) -> String {
-    format!("https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions/{session_id}/sessionMessage")
+    format!(
+        "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions/{session_id}/sessionMessage"
+    )
 }
 
 pub fn delete_session_member_url(session_id: &str) -> String {
-    format!("https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions/{session_id}/members/me")
+    format!(
+        "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions/{session_id}/members/me"
+    )
 }
 
 fn hex_decode(s: &str) -> Result<Vec<u8>> {
@@ -154,12 +160,25 @@ fn hex_decode(s: &str) -> Result<Vec<u8>> {
 /// Parse the JSON returned by the PSN `clients?platform=PS5` endpoint.
 pub fn parse_device_list(body: &str, console_type: PsnConsoleType) -> Result<Vec<PsnDevice>> {
     let root: Value = serde_json::from_str(body).map_err(|_| Error::InvalidData)?;
-    let clients = root.get("clients").and_then(Value::as_array).ok_or(Error::InvalidData)?;
+    let clients = root
+        .get("clients")
+        .and_then(Value::as_array)
+        .ok_or(Error::InvalidData)?;
     let mut devices = Vec::with_capacity(clients.len());
     for client in clients {
-        let duid = client.get("duid").and_then(Value::as_str).ok_or(Error::InvalidData)?;
-        let device = client.get("device").and_then(Value::as_object).ok_or(Error::InvalidData)?;
-        let name = device.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let duid = client
+            .get("duid")
+            .and_then(Value::as_str)
+            .ok_or(Error::InvalidData)?;
+        let device = client
+            .get("device")
+            .and_then(Value::as_object)
+            .ok_or(Error::InvalidData)?;
+        let name = device
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let remote_play_enabled = device
             .get("enabledFeatures")
             .and_then(Value::as_array)
@@ -193,7 +212,12 @@ pub fn session_create_body(push_context_id: &str) -> String {
 }
 
 /// The inner `initialParams` JSON for starting a remote play session.
-pub fn session_start_initial_params(account_id: i64, session_id: &str, data1: &[u8], data2: &[u8]) -> String {
+pub fn session_start_initial_params(
+    account_id: i64,
+    session_id: &str,
+    data1: &[u8],
+    data2: &[u8],
+) -> String {
     let b64 = base64::engine::general_purpose::STANDARD;
     json!({
         "accountId": account_id,
@@ -260,6 +284,7 @@ impl Candidate {
 }
 
 /// `connRequest` payload for OFFER/ACCEPT session messages.
+#[allow(clippy::too_many_arguments)]
 pub fn connection_request_json(
     sid: u32,
     peer_sid: u32,
@@ -273,14 +298,22 @@ pub fn connection_request_json(
 ) -> String {
     let b64 = base64::engine::general_purpose::STANDARD;
     let local_peer_addr = match local_peer_account_id {
-        Some(account_id) => json!({ "accountId": account_id.to_string(), "platform": local_platform }).to_string(),
+        Some(account_id) => {
+            json!({ "accountId": account_id.to_string(), "platform": local_platform }).to_string()
+        }
         // chiaki sends an empty string when no local peer address is submitted.
         None => String::new(),
     };
     let conn = format!(
         "{{\"sid\":{sid},\"peerSid\":{peer_sid},\"skey\":\"{}\",\"natType\":{nat_type},\"candidate\":{},\"defaultRouteMacAddr\":\"{}\",\"localPeerAddr\":{},\"localHashedId\":\"{}\"}}",
         b64.encode(skey),
-        serde_json::to_string(&candidates.iter().map(Candidate::to_json).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into()),
+        serde_json::to_string(
+            &candidates
+                .iter()
+                .map(Candidate::to_json)
+                .collect::<Vec<_>>()
+        )
+        .unwrap_or_else(|_| "[]".into()),
         default_route_mac,
         local_peer_addr,
         b64.encode(local_hashed_id),
@@ -300,7 +333,9 @@ pub fn session_message_body(
     error: i32,
     conn_request: &str,
 ) -> String {
-    let body = format!("{{\"action\":\"{action}\",\"reqId\":{req_id},\"error\":{error},\"connRequest\":{conn_request}}}");
+    let body = format!(
+        "{{\"action\":\"{action}\",\"reqId\":{req_id},\"error\":{error},\"connRequest\":{conn_request}}}"
+    );
     json!({
         "channel": "remote_play:1",
         "payload": format!("ver=1.0, type=text, body={body}"),
@@ -353,7 +388,10 @@ impl PsnCredentials {
     }
 
     pub fn is_expired(&self) -> bool {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         self.expires_at != 0 && self.expires_at <= now + 60
     }
 }
@@ -412,7 +450,9 @@ fn percent_decode(s: &str) -> String {
 pub fn extract_oauth_code(redirect_url: &str) -> Result<String> {
     let url = redirect_url.trim();
     if !url.starts_with(PSN_REDIRECT_URI) {
-        return Err(Error::Protocol(format!("redirect URL must start with {PSN_REDIRECT_URI}")));
+        return Err(Error::Protocol(format!(
+            "redirect URL must start with {PSN_REDIRECT_URI}"
+        )));
     }
     let Some((_, query)) = url.split_once('?') else {
         return Err(Error::InvalidData);
@@ -426,14 +466,17 @@ pub fn extract_oauth_code(redirect_url: &str) -> Result<String> {
             }
         }
     }
-    Err(Error::Protocol("redirect URL does not contain a code parameter".into()))
+    Err(Error::Protocol(
+        "redirect URL does not contain a code parameter".into(),
+    ))
 }
 
 fn basic_auth_header() -> String {
     use base64::Engine;
     format!(
         "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode(format!("{PSN_CLIENT_ID}:{PSN_CLIENT_SECRET}"))
+        base64::engine::general_purpose::STANDARD
+            .encode(format!("{PSN_CLIENT_ID}:{PSN_CLIENT_SECRET}"))
     )
 }
 
@@ -460,7 +503,10 @@ fn post_token_form(agent: &ureq::Agent, body: &str) -> Result<PsnTokenResponse> 
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(body)
         .map_err(map_ureq_err)?;
-    let text = resp.body_mut().read_to_string().map_err(|e| Error::Protocol(format!("PSN token response: {e}")))?;
+    let text = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| Error::Protocol(format!("PSN token response: {e}")))?;
     serde_json::from_str::<PsnTokenResponse>(&text).map_err(|_| Error::InvalidResponse)
 }
 
@@ -497,11 +543,18 @@ pub fn fetch_psn_user_id(access_token: &str) -> Result<u64> {
         .header("Authorization", &basic_auth_header())
         .call()
         .map_err(map_ureq_err)?;
-    let text = resp.body_mut().read_to_string().map_err(|e| Error::Protocol(format!("PSN account response: {e}")))?;
+    let text = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| Error::Protocol(format!("PSN account response: {e}")))?;
     let v: Value = serde_json::from_str(&text).map_err(|_| Error::InvalidResponse)?;
     let user_id = v
         .get("user_id")
-        .and_then(|val| val.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| val.as_u64()))
+        .and_then(|val| {
+            val.as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .or_else(|| val.as_u64())
+        })
         .ok_or(Error::InvalidResponse)?;
     Ok(user_id)
 }
@@ -514,7 +567,10 @@ pub fn login_with_redirect(redirect_url: &str, duid: &str) -> Result<PsnCredenti
     let user_id = fetch_psn_user_id(&token.access_token)?;
     let account_bytes = user_id.to_le_bytes();
     let account_id = base64::engine::general_purpose::STANDARD.encode(account_bytes);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     Ok(PsnCredentials {
         duid: duid.to_string(),
         access_token: token.access_token,
@@ -535,7 +591,10 @@ pub struct PsnClient {
 
 impl PsnClient {
     pub fn new(creds: PsnCredentials) -> Self {
-        Self { creds, agent: new_agent() }
+        Self {
+            creds,
+            agent: new_agent(),
+        }
     }
 
     /// Refresh the access token if it is about to expire. Errors are logged
@@ -546,7 +605,10 @@ impl PsnClient {
         }
         match refresh_oauth_token(&self.creds.refresh_token) {
             Ok(tok) => {
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
                 self.creds.access_token = tok.access_token;
                 if !tok.refresh_token.is_empty() {
                     self.creds.refresh_token = tok.refresh_token;
@@ -572,7 +634,10 @@ impl PsnClient {
             .header("Accept-Language", "jp")
             .call()
             .map_err(map_ureq_err)?;
-        let text = resp.body_mut().read_to_string().map_err(|e| Error::Protocol(format!("PSN device list: {e}")))?;
+        let text = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| Error::Protocol(format!("PSN device list: {e}")))?;
         parse_device_list(&text, console_type)
     }
 
@@ -584,9 +649,15 @@ impl PsnClient {
             .header("Authorization", &self.bearer())
             .call()
             .map_err(map_ureq_err)?;
-        let text = resp.body_mut().read_to_string().map_err(|e| Error::Protocol(format!("PSN ws fqdn: {e}")))?;
+        let text = resp
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| Error::Protocol(format!("PSN ws fqdn: {e}")))?;
         let v: Value = serde_json::from_str(&text).map_err(|_| Error::InvalidResponse)?;
-        v.get("fqdn").and_then(Value::as_str).map(str::to_string).ok_or(Error::InvalidResponse)
+        v.get("fqdn")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or(Error::InvalidResponse)
     }
 
     pub fn post_json(&self, url: &str, body: &str, user_agent: Option<&str>) -> Result<String> {
@@ -599,7 +670,9 @@ impl PsnClient {
             req = req.header("User-Agent", ua);
         }
         let mut resp = req.send(body).map_err(map_ureq_err)?;
-        resp.body_mut().read_to_string().map_err(|e| Error::Protocol(format!("PSN POST {url}: {e}")))
+        resp.body_mut()
+            .read_to_string()
+            .map_err(|e| Error::Protocol(format!("PSN POST {url}: {e}")))
     }
 
     pub fn get_text(&self, url: &str) -> Result<String> {
@@ -609,7 +682,9 @@ impl PsnClient {
             .header("Authorization", &self.bearer())
             .call()
             .map_err(map_ureq_err)?;
-        resp.body_mut().read_to_string().map_err(|e| Error::Protocol(format!("PSN GET {url}: {e}")))
+        resp.body_mut()
+            .read_to_string()
+            .map_err(|e| Error::Protocol(format!("PSN GET {url}: {e}")))
     }
 
     pub fn delete(&self, url: &str) -> Result<()> {
@@ -630,7 +705,9 @@ impl PsnClient {
 // ---------------------------------------------------------------------------
 
 /// Encode a 20-byte STUN binding request.
-pub fn encode_stun_binding_request(transaction_id: &[u8; STUN_TRANSACTION_ID_LEN]) -> [u8; STUN_HEADER_SIZE] {
+pub fn encode_stun_binding_request(
+    transaction_id: &[u8; STUN_TRANSACTION_ID_LEN],
+) -> [u8; STUN_HEADER_SIZE] {
     let mut req = [0u8; STUN_HEADER_SIZE];
     req[0..2].copy_from_slice(&STUN_MSG_TYPE_BINDING_REQUEST.to_be_bytes());
     req[2..4].copy_from_slice(&0u16.to_be_bytes());
@@ -640,7 +717,10 @@ pub fn encode_stun_binding_request(transaction_id: &[u8; STUN_TRANSACTION_ID_LEN
 }
 
 /// Parse a STUN binding response and return the reflexive transport address.
-pub fn parse_stun_binding_response(resp: &[u8], transaction_id: &[u8; STUN_TRANSACTION_ID_LEN]) -> Result<SocketAddr> {
+pub fn parse_stun_binding_response(
+    resp: &[u8],
+    transaction_id: &[u8; STUN_TRANSACTION_ID_LEN],
+) -> Result<SocketAddr> {
     if resp.len() < STUN_HEADER_SIZE {
         return Err(Error::BufferTooSmall);
     }
@@ -731,12 +811,19 @@ pub fn stun_binding(sock: &UdpSocket, server: SocketAddr, timeout: Duration) -> 
         let remaining = (deadline - now).max(Duration::from_millis(1));
         let _ = sock.set_read_timeout(Some(remaining));
         match sock.recv_from(&mut buf) {
-            Ok((n, from)) if from == server => match parse_stun_binding_response(&buf[..n], &txid) {
-                Ok(addr) => return Ok(addr),
-                Err(_) => continue,
-            },
+            Ok((n, from)) if from == server => {
+                match parse_stun_binding_response(&buf[..n], &txid) {
+                    Ok(addr) => return Ok(addr),
+                    Err(_) => continue,
+                }
+            }
             Ok(_) => continue,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
                 return Err(Error::Timeout);
             }
             Err(_) => return Err(Error::Network),
@@ -773,7 +860,11 @@ mod tests {
         let duid = generate_client_duid().unwrap();
         assert_eq!(duid.len(), DUID_LEN);
         assert!(duid.starts_with(DUID_PREFIX));
-        assert!(duid[DUID_PREFIX.len()..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            duid[DUID_PREFIX.len()..]
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
         assert_ne!(duid, generate_client_duid().unwrap());
     }
 
@@ -801,14 +892,20 @@ mod tests {
         assert_eq!(devices[0].device_uid.len(), 24);
         assert_eq!(devices[0].device_uid[8], 0xAA);
         assert!(!devices[1].remote_play_enabled);
-        assert_eq!(device_list_url(PsnConsoleType::Ps5), DEVICE_LIST_URL_FMT.replace("%s", "PS5"));
+        assert_eq!(
+            device_list_url(PsnConsoleType::Ps5),
+            DEVICE_LIST_URL_FMT.replace("%s", "PS5")
+        );
     }
 
     #[test]
     fn builds_psn_payloads() {
         let create = session_create_body("push-ctx-1");
         let v: Value = serde_json::from_str(&create).unwrap();
-        assert_eq!(v["remotePlaySessions"][0]["members"][0]["pushContexts"][0]["pushContextId"], "push-ctx-1");
+        assert_eq!(
+            v["remotePlaySessions"][0]["members"][0]["pushContexts"][0]["pushContextId"],
+            "push-ctx-1"
+        );
 
         let initial = session_start_initial_params(123456, "sess-1", &[1u8; 16], &[2u8; 16]);
         let start = session_start_body("0000000700410080deadbeef", &initial, "PS5");
@@ -816,7 +913,12 @@ mod tests {
         assert_eq!(v["commandDetail"]["commandType"], "remotePlay");
         assert_eq!(v["commandDetail"]["platform"], "PS5");
         // initialParams is a string containing JSON.
-        let params: Value = serde_json::from_str(v["commandDetail"]["parameters"]["initialParams"].as_str().unwrap()).unwrap();
+        let params: Value = serde_json::from_str(
+            v["commandDetail"]["parameters"]["initialParams"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(params["accountId"], 123456);
         assert_eq!(params["sessionId"], "sess-1");
 
@@ -832,9 +934,21 @@ mod tests {
             port: 9295,
             mapped_port: 40000,
         };
-        let conn = connection_request_json(1, 2, &[9u8; 16], 1, &[cand], "aa:bb:cc:dd:ee:ff", Some(42), "PROSPERO", &[7u8; 16]);
+        let conn = connection_request_json(
+            1,
+            2,
+            &[9u8; 16],
+            1,
+            &[cand],
+            "aa:bb:cc:dd:ee:ff",
+            Some(42),
+            "PROSPERO",
+            &[7u8; 16],
+        );
         assert!(conn.contains("\"sid\":1"));
-        assert!(conn.contains("\"localPeerAddr\":{\"accountId\":\"42\",\"platform\":\"PROSPERO\"}"));
+        assert!(
+            conn.contains("\"localPeerAddr\":{\"accountId\":\"42\",\"platform\":\"PROSPERO\"}")
+        );
         let msg = session_message_body(42, "duid", "PS5", "OFFER", 1, 0, &conn);
         let v: Value = serde_json::from_str(&msg).unwrap();
         assert_eq!(v["channel"], "remote_play:1");
@@ -847,12 +961,18 @@ mod tests {
         let url = psn_login_url(&duid);
         assert!(url.contains("client_id=ba495a24-818c-472b-b12d-ff231c1b5745"));
         assert!(url.contains(&format!("duid={duid}")));
-        assert!(url.contains("redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect"));
+        assert!(
+            url.contains("redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect")
+        );
         assert!(!url.contains(' '), "scope spaces must be percent-encoded");
-        let redirect = "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=ABC123%2Fxyz&state=foo";
+        let redirect =
+            "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=ABC123%2Fxyz&state=foo";
         assert_eq!(extract_oauth_code(redirect).unwrap(), "ABC123/xyz");
         assert!(extract_oauth_code("https://example.com/?code=abc").is_err());
-        assert!(extract_oauth_code("https://remoteplay.dl.playstation.net/remoteplay/redirect?foo=bar").is_err());
+        assert!(
+            extract_oauth_code("https://remoteplay.dl.playstation.net/remoteplay/redirect?foo=bar")
+                .is_err()
+        );
     }
 
     #[test]
@@ -880,7 +1000,10 @@ mod tests {
             let mut buf = [0u8; 64];
             let (n, from) = server.recv_from(&mut buf).unwrap();
             assert_eq!(n, STUN_HEADER_SIZE);
-            assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), STUN_MSG_TYPE_BINDING_REQUEST);
+            assert_eq!(
+                u16::from_be_bytes([buf[0], buf[1]]),
+                STUN_MSG_TYPE_BINDING_REQUEST
+            );
             let txid: [u8; 12] = buf[8..20].try_into().unwrap();
             // Respond with XOR-MAPPED-ADDRESS for the client's observed address.
             let mut resp = Vec::new();

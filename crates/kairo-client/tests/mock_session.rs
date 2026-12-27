@@ -13,8 +13,15 @@ use kairo_mock::{MockConfig, MockConsole};
 
 #[test]
 fn full_session_against_mock_console() {
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("debug")).is_test(true).try_init();
-    let cfg = MockConfig::default();
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("debug"))
+        .is_test(true)
+        .try_init();
+    // Send enough frames for the 80 ms (8-frame) audio jitter prefill to
+    // release audio events before the mock disconnects.
+    let cfg = MockConfig {
+        frames: 12,
+        ..MockConfig::default()
+    };
     let mock = MockConsole::start(cfg.clone()).expect("start mock console");
     // Give the listener threads a moment to bind.
     std::thread::sleep(Duration::from_millis(150));
@@ -58,7 +65,11 @@ fn full_session_against_mock_console() {
                 pin_requests += 1;
                 session.send_pin(cfg.pin.clone());
             }
-            Event::Connected { session_id, video_profiles, audio_header } => {
+            Event::Connected {
+                session_id,
+                video_profiles,
+                audio_header,
+            } => {
                 assert_eq!(session_id, cfg.session_id);
                 assert_eq!(video_profiles.len(), 1);
                 assert_eq!(video_profiles[0].width, cfg.width as u32);
@@ -74,10 +85,18 @@ fn full_session_against_mock_console() {
                 frames += 1;
                 match decoder.decode(&data) {
                     Ok(Some(frame)) => {
-                        assert_eq!((frame.width, frame.height), (cfg.width as u32, cfg.height as u32));
+                        assert_eq!(
+                            (frame.width, frame.height),
+                            (cfg.width as u32, cfg.height as u32)
+                        );
                         assert_eq!(frame.rgba.len(), cfg.width * cfg.height * 4);
                         // The synthetic video is not black.
-                        assert!(frame.rgba.chunks_exact(4).any(|p| p[0] > 0 || p[1] > 0 || p[2] > 0));
+                        assert!(
+                            frame
+                                .rgba
+                                .chunks_exact(4)
+                                .any(|p| p[0] > 0 || p[1] > 0 || p[2] > 0)
+                        );
                         decoded += 1;
                     }
                     Ok(None) => {}
@@ -86,7 +105,8 @@ fn full_session_against_mock_console() {
             }
             Event::Audio(a) => {
                 audio_frames += 1;
-                let dec = audio_decoder.get_or_insert_with(|| AudioDecoder::new(48000, 2).expect("opus decoder"));
+                let dec = audio_decoder
+                    .get_or_insert_with(|| AudioDecoder::new(48000, 2).expect("opus decoder"));
                 match a {
                     kairo_client::AudioEvent::Frame { data, .. } => {
                         let pcm = dec.decode_vec(&data).expect("decode Opus frame");
@@ -107,13 +127,25 @@ fn full_session_against_mock_console() {
 
     assert_eq!(pin_requests, 1, "client must answer the PIN prompt");
     assert!(connected, "session must connect");
-    assert_eq!(frames, cfg.frames as u64, "all mock frames must be received");
+    assert_eq!(
+        frames, cfg.frames as u64,
+        "all mock frames must be received"
+    );
     assert_eq!(decoded, cfg.frames as u64, "all mock frames must decode");
     assert!(audio_frames > 0, "mock audio should be received");
     assert!(audio_packets_decoded > 0, "mock Opus audio should decode");
-    assert!(audio_samples >= 480, "decoded PCM should contain audio frames");
-    assert!(audio_peak > 1000, "decoded tone should be audible, peak {audio_peak}");
+    assert!(
+        audio_samples >= 480,
+        "decoded PCM should contain audio frames"
+    );
+    assert!(
+        audio_peak > 1000,
+        "decoded tone should be audible, peak {audio_peak}"
+    );
     let reason = disconnected_reason.expect("mock console should disconnect");
-    assert!(reason.contains("Mock console"), "unexpected reason: {reason}");
+    assert!(
+        reason.contains("Mock console"),
+        "unexpected reason: {reason}"
+    );
     mock.stop();
 }

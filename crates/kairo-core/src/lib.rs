@@ -11,9 +11,7 @@ pub mod seq;
 pub mod target;
 
 pub use audio::AudioHeader;
-pub use controller::{
-    Button, ControllerState, ControllerTouch, TOUCHES_MAX,
-};
+pub use controller::{Button, ControllerState, ControllerTouch, TOUCHES_MAX};
 pub use error::{Error, Result};
 pub use profile::{Codec, FpsPreset, ResolutionPreset, VideoProfile};
 pub use target::Target;

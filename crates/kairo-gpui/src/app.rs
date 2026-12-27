@@ -13,14 +13,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
+#[cfg(target_os = "macos")]
+use gpui::surface;
 use gpui::{
     App, Context, Div, ElementId, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Render, RenderImage, SharedString, Stateful,
-    Task, Transformation, Window, div, img, prelude::*, px, radians, relative, rgb, rgba, svg,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Render, RenderImage, SharedString,
+    Stateful, Task, Transformation, Window, div, img, prelude::*, px, radians, relative, rgb, rgba,
+    svg,
 };
 use kairo_client::{ConnectConfig, Credentials};
 use kairo_core::{Button, ControllerState, Target, VideoProfile};
-use kairo_media::{OutputMode, OutputResolution};
+use kairo_media::{FrameGenMode, OutputMode, OutputResolution};
 use kairo_protocol::discovery::{self, DiscoveryHost, HostState};
 
 use crate::gamepad::{GamepadMonitor, merge as merge_controller};
@@ -93,14 +96,22 @@ enum HomeScreen {
 // ---------------------------------------------------------------------------
 
 fn icon(path: &'static str, size: u32, color: u32) -> impl IntoElement {
-    svg().path(path).size(px(size as f32)).text_color(rgb(color))
+    svg()
+        .path(path)
+        .size(px(size as f32))
+        .text_color(rgb(color))
 }
 
-fn icon_button(id: impl Into<ElementId>, path: &'static str, size: u32, color: u32) -> Stateful<Div> {
+fn icon_button(
+    id: impl Into<ElementId>,
+    path: &'static str,
+    size: u32,
+    color: u32,
+) -> Stateful<Div> {
     div()
         .id(id)
-        .size(px(44.))
-        .rounded(px(22.))
+        .size(px(34.))
+        .rounded(px(17.))
         .flex()
         .items_center()
         .justify_center()
@@ -163,17 +174,25 @@ fn shoulder_art(
     active: bool,
     angle_deg: f32,
 ) -> Div {
-    div().absolute().left(px(left)).top(px(top)).child(overlay_art_rot(
-        path,
-        glow_path,
-        size,
-        active,
-        Some(angle_deg.to_radians()),
-    ))
+    div()
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .child(overlay_art_rot(
+            path,
+            glow_path,
+            size,
+            active,
+            Some(angle_deg.to_radians()),
+        ))
 }
 
 fn dot(color: u32) -> Div {
-    div().size(px(8.)).rounded_full().bg(rgb(color)).flex_shrink_0()
+    div()
+        .size(px(8.))
+        .rounded_full()
+        .bg(rgb(color))
+        .flex_shrink_0()
 }
 
 /// White pill primary button (the main CTA style of the iPad app).
@@ -183,12 +202,12 @@ fn white_pill(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
         .flex()
         .items_center()
         .justify_center()
-        .w(px(380.))
-        .h(px(62.))
-        .rounded(px(31.))
+        .w(px(300.))
+        .h(px(44.))
+        .rounded(px(22.))
         .bg(rgb(PILL_BG))
         .text_color(rgb(PILL_TEXT))
-        .text_size(px(20.))
+        .text_size(px(16.))
         .font_weight(FontWeight::BOLD)
         .cursor_pointer()
         .hover(|s| s.bg(rgb(PILL_BG_HOVER)))
@@ -202,7 +221,7 @@ fn blue_link(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Statef
         .px_2()
         .py_1()
         .rounded(px(8.))
-        .text_size(px(19.))
+        .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(ACCENT))
         .cursor_pointer()
@@ -216,7 +235,7 @@ fn pill(text: impl Into<SharedString>, bg: u32, fg: u32) -> Div {
         .py_1()
         .rounded(px(8.))
         .bg(rgb(bg))
-        .text_size(px(12.))
+        .text_size(px(10.))
         .text_color(rgb(fg))
         .font_weight(FontWeight::MEDIUM)
         .child(text.into())
@@ -226,9 +245,9 @@ fn keycap(label: impl Into<SharedString>) -> Div {
     div()
         .px_2()
         .py_1()
-        .rounded(px(7.))
+        .rounded(px(6.))
         .bg(rgb(SURFACE_3))
-        .text_size(px(12.))
+        .text_size(px(10.))
         .text_color(rgb(TEXT))
         .font_weight(FontWeight::MEDIUM)
         .child(label.into())
@@ -243,12 +262,22 @@ fn hud_chip(icon_path: &'static str, value: String, accent: bool) -> Div {
         .items_center()
         .gap_2()
         .px_1()
-        .child(icon(icon_path, 14, icon_color))
-        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(rgb(value_color)).child(value))
+        .child(icon(icon_path, 12, icon_color))
+        .child(
+            div()
+                .text_size(px(11.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(value_color))
+                .child(value),
+        )
 }
 
 fn hud_sep() -> Div {
-    div().w(px(1.)).h(px(14.)).bg(rgba(0xFFFFFF1F)).flex_shrink_0()
+    div()
+        .w(px(1.))
+        .h(px(14.))
+        .bg(rgba(0xFFFFFF1F))
+        .flex_shrink_0()
 }
 
 /// iOS-style switch: a pill track with a wide white pill knob, blue when on.
@@ -256,22 +285,22 @@ fn toggle_switch(on: bool) -> Div {
     // Compact version of the reference switch: pill track with a wide white
     // pill knob that nearly fills the track height.
     div()
-        .w(px(52.))
-        .h(px(24.))
-        .rounded(px(12.))
+        .w(px(42.))
+        .h(px(20.))
+        .rounded(px(10.))
         .bg(if on { rgb(ACCENT) } else { rgb(0x636366) })
         .flex()
         .items_center()
         .flex_shrink_0()
         .child(
             div()
-                .w(px(30.))
-                .h(px(20.))
-                .rounded(px(10.))
+                .w(px(24.))
+                .h(px(16.))
+                .rounded(px(8.))
                 .bg(rgb(WHITE_SAFE))
                 .border_1()
                 .border_color(rgba(0x00000014))
-                .ml(px(if on { 20. } else { 2. })),
+                .ml(px(if on { 16. } else { 2. })),
         )
 }
 
@@ -314,6 +343,8 @@ fn last_console_label(creds: &Credentials) -> String {
     format!("{}-{}", console_label(creds.target), nickname)
 }
 
+type ViewAction = fn(&mut PsrpApp, &mut Context<PsrpApp>);
+
 /// Root view of the desktop app.
 pub struct PsrpApp {
     focus_handle: FocusHandle,
@@ -337,6 +368,7 @@ pub struct PsrpApp {
     audio_samples: u64,
     audio_peak: i16,
     rumble: (u8, u8),
+    haptic_rumble: (u8, u8),
     session_id: String,
     frame_size: (u32, u32),
     // Overlays
@@ -374,6 +406,9 @@ pub struct PsrpApp {
     // Video
     last_frame_seq: u64,
     render_image: Option<Arc<RenderImage>>,
+    /// Latest GPU-produced NV12 frame presented through GPUI's surface element.
+    #[cfg(target_os = "macos")]
+    gpu_frame: Option<Arc<kairo_media::MetalFrame>>,
     /// Presentation mode (Native / 1440p / 4K 120 Hz + resampling filter).
     output_mode: OutputMode,
     // Input
@@ -406,7 +441,12 @@ impl PsrpApp {
         if options.demo {
             // Demo mode: run the in-process mock console and offer it as the
             // last console on the home screen (use --auto-connect to skip).
-            let mock_cfg = kairo_mock::MockConfig { frames: 0, width: 1280, height: 720, ..Default::default() };
+            let mock_cfg = kairo_mock::MockConfig {
+                frames: 0,
+                width: 1280,
+                height: 720,
+                ..Default::default()
+            };
             match kairo_mock::MockConsole::start(mock_cfg.clone()) {
                 Ok(mock) => {
                     credentials = Some(Credentials {
@@ -440,9 +480,10 @@ impl PsrpApp {
             .psn_config
             .clone()
             .unwrap_or_else(|| PathBuf::from("psn.json"));
-        let psn_creds: Option<kairo_client::psn::PsnCredentials> = std::fs::read_to_string(&psn_path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok());
+        let psn_creds: Option<kairo_client::psn::PsnCredentials> =
+            std::fs::read_to_string(&psn_path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok());
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -468,6 +509,7 @@ impl PsrpApp {
             audio_samples: 0,
             audio_peak: 0,
             rumble: (0, 0),
+            haptic_rumble: (0, 0),
             session_id: String::new(),
             frame_size: (0, 0),
             show_pin: false,
@@ -497,6 +539,8 @@ impl PsrpApp {
             overlay_drag: None,
             last_frame_seq: 0,
             render_image: None,
+            #[cfg(target_os = "macos")]
+            gpu_frame: None,
             output_mode: OutputMode::native(),
             held_keys: HashMap::new(),
             keyboard_controller: ControllerState::idle(),
@@ -510,7 +554,9 @@ impl PsrpApp {
         // 125 Hz UI tick: enough headroom for 120 Hz presentation pacing.
         let task = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(8)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(8))
+                    .await;
                 if this.update(cx, |this, cx| this.tick(cx)).is_err() {
                     break;
                 }
@@ -538,7 +584,14 @@ impl PsrpApp {
         for ps5 in variants {
             let tx = tx.clone();
             let _ = std::thread::Builder::new()
-                .name(if ps5 { "kairo-disc-ps5" } else { "kairo-disc-ps4" }.into())
+                .name(
+                    if ps5 {
+                        "kairo-disc-ps5"
+                    } else {
+                        "kairo-disc-ps4"
+                    }
+                    .into(),
+                )
                 .spawn(move || {
                     let _ = discovery::discover_with(Duration::from_secs(3), ps5, |host| {
                         let _ = tx.send(host);
@@ -551,22 +604,26 @@ impl PsrpApp {
             // delay to make the search flow demonstrable end to end.
             let tx = tx.clone();
             let ps5 = filter.unwrap_or(false);
-            let _ = std::thread::Builder::new().name("kairo-demo-disc".into()).spawn(move || {
-                std::thread::sleep(Duration::from_millis(900));
-                let host = DiscoveryHost {
-                    addr: Some("127.0.0.1:9295".parse().unwrap()),
-                    state: Some(HostState::Ready),
-                    system_version: Some("08000001".into()),
-                    device_discovery_protocol_version: Some(if ps5 { "00030010" } else { "00020020" }.into()),
-                    host_request_port: 9295,
-                    host_name: Some("Living Room".into()),
-                    host_type: Some(if ps5 { "PS5" } else { "PS4" }.into()),
-                    host_id: Some("0011223344556677".into()),
-                    running_app_titleid: None,
-                    running_app_name: None,
-                };
-                let _ = tx.send(host);
-            });
+            let _ = std::thread::Builder::new()
+                .name("kairo-demo-disc".into())
+                .spawn(move || {
+                    std::thread::sleep(Duration::from_millis(900));
+                    let host = DiscoveryHost {
+                        addr: Some("127.0.0.1:9295".parse().unwrap()),
+                        state: Some(HostState::Ready),
+                        system_version: Some("08000001".into()),
+                        device_discovery_protocol_version: Some(
+                            if ps5 { "00030010" } else { "00020020" }.into(),
+                        ),
+                        host_request_port: 9295,
+                        host_name: Some("Living Room".into()),
+                        host_type: Some(if ps5 { "PS5" } else { "PS4" }.into()),
+                        host_id: Some("0011223344556677".into()),
+                        running_app_titleid: None,
+                        running_app_name: None,
+                    };
+                    let _ = tx.send(host);
+                });
         }
         drop(tx);
         self.discover_rx = Some(rx);
@@ -631,7 +688,9 @@ impl PsrpApp {
 
     fn refresh_psn_devices(&mut self, cx: &mut Context<Self>) {
         self.psn_error = None;
-        let Some(creds) = self.psn_creds.clone() else { return; };
+        let Some(creds) = self.psn_creds.clone() else {
+            return;
+        };
         self.psn_status = "Looking for PSN consoles...".into();
         let mut client = kairo_client::psn::PsnClient::new(creds);
         client.refresh_if_needed();
@@ -675,7 +734,8 @@ impl PsrpApp {
             Ok(creds) => {
                 if let Ok(text) = serde_json::to_string_pretty(&creds) {
                     if let Err(e) = std::fs::write(&self.psn_path, text) {
-                        self.psn_error = Some(format!("cannot save {}: {e}", self.psn_path.display()));
+                        self.psn_error =
+                            Some(format!("cannot save {}: {e}", self.psn_path.display()));
                         cx.notify();
                         return;
                     }
@@ -693,7 +753,12 @@ impl PsrpApp {
         }
     }
 
-    fn connect_psn_device(&mut self, duid: String, console_type: kairo_client::psn::PsnConsoleType, cx: &mut Context<Self>) {
+    fn connect_psn_device(
+        &mut self,
+        duid: String,
+        console_type: kairo_client::psn::PsnConsoleType,
+        cx: &mut Context<Self>,
+    ) {
         self.psn_selected = Some((duid, console_type));
         self.connect(cx);
     }
@@ -707,13 +772,27 @@ impl PsrpApp {
     }
 
     fn connect(&mut self, cx: &mut Context<Self>) {
-        let Some(creds) = self.credentials.clone() else {
-            self.notice = Some("No credentials loaded. Run `kairo register ... --save kairo.json` first.".into());
-            self.show_settings = true;
-            cx.notify();
-            return;
-        };
         let psn_mode = self.options.psn_config.is_some();
+        let creds = match self.credentials.clone() {
+            Some(c) => c,
+            None if psn_mode => Credentials {
+                target: Target::Ps5_1,
+                host: String::new(),
+                rp_regist_key: [0u8; 16],
+                rp_key: [0u8; 16],
+                server_mac: None,
+                nickname: None,
+            },
+            None => {
+                self.notice = Some(
+                    "No credentials loaded. Run `kairo register ... --save kairo.json` first."
+                        .into(),
+                );
+                self.show_settings = true;
+                cx.notify();
+                return;
+            }
+        };
         let host = if self.manual_host.trim().is_empty() {
             creds.host.clone()
         } else {
@@ -726,7 +805,9 @@ impl PsrpApp {
         }
         let mut cfg = ConnectConfig::from_credentials(&creds);
         cfg.host = host.clone();
-        if let (Some((duid, console_type)), Some(psn_creds)) = (self.psn_selected.clone(), self.psn_creds.clone()) {
+        if let (Some((duid, console_type)), Some(psn_creds)) =
+            (self.psn_selected.clone(), self.psn_creds.clone())
+        {
             cfg.psn = Some(kairo_client::PsnConnectConfig {
                 credentials: psn_creds,
                 console_duid: duid,
@@ -734,8 +815,10 @@ impl PsrpApp {
             });
         } else if let Some(psn_path) = &self.options.psn_config {
             let result = (|| -> std::result::Result<(), String> {
-                let text = std::fs::read_to_string(psn_path).map_err(|e| format!("cannot read {}: {e}", psn_path.display()))?;
-                let psn_creds: kairo_client::psn::PsnCredentials = serde_json::from_str(&text).map_err(|e| format!("invalid psn.json: {e}"))?;
+                let text = std::fs::read_to_string(psn_path)
+                    .map_err(|e| format!("cannot read {}: {e}", psn_path.display()))?;
+                let psn_creds: kairo_client::psn::PsnCredentials =
+                    serde_json::from_str(&text).map_err(|e| format!("invalid psn.json: {e}"))?;
                 let console_type = if creds.target.is_ps5() {
                     kairo_client::psn::PsnConsoleType::Ps5
                 } else {
@@ -746,7 +829,9 @@ impl PsrpApp {
                     None => {
                         let mut client = kairo_client::psn::PsnClient::new(psn_creds.clone());
                         client.refresh_if_needed();
-                        let devices = client.list_devices(console_type).map_err(|e| format!("PSN device list failed: {e}"))?;
+                        let devices = client
+                            .list_devices(console_type)
+                            .map_err(|e| format!("PSN device list failed: {e}"))?;
                         devices
                             .iter()
                             .find(|d| d.remote_play_enabled)
@@ -755,7 +840,11 @@ impl PsrpApp {
                             .ok_or_else(|| "no PSN console found for this account".to_string())?
                     }
                 };
-                cfg.psn = Some(kairo_client::PsnConnectConfig { credentials: psn_creds, console_duid, console_type });
+                cfg.psn = Some(kairo_client::PsnConnectConfig {
+                    credentials: psn_creds,
+                    console_duid,
+                    console_type,
+                });
                 Ok(())
             })();
             if let Err(e) = result {
@@ -768,7 +857,10 @@ impl PsrpApp {
         // The headline target of this project: 1080p60 H.264 at 15 Mbit/s.
         cfg.video_profile = VideoProfile::default();
         cfg.enable_dualsense = creds.target.is_ps5();
-        cfg.enable_keyboard = true;
+        // CTRL 0x0d (KEYBOARD_ENABLE) makes a real PS5 treat the session as an
+        // early switch-to-stream request and crash Remote Play (0x80108b15).
+        // Keyboard/gamepad mapping below uses feedback packets instead.
+        cfg.enable_keyboard = false;
         cfg.enable_idr_on_fec_failure = true;
 
         {
@@ -788,6 +880,10 @@ impl PsrpApp {
         self.pin_buffer.clear();
         self.pin_incorrect = false;
         self.render_image = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.gpu_frame = None;
+        }
         self.last_frame_seq = 0;
         self.frame_size = (0, 0);
         self.stats = Stats::default();
@@ -811,6 +907,11 @@ impl PsrpApp {
 
     fn set_output_resolution(&mut self, resolution: OutputResolution, cx: &mut Context<Self>) {
         self.output_mode.resolution = resolution;
+        // The 4K 120 Hz preset enables motion-compensated frame generation by
+        // default; the user can still cycle it off in Stream Settings.
+        if resolution == OutputResolution::Uhd4k && self.output_mode.framegen == FrameGenMode::Off {
+            self.output_mode.framegen = FrameGenMode::Motion;
+        }
         self.shared.lock().unwrap().output = self.output_mode;
         cx.notify();
     }
@@ -821,18 +922,28 @@ impl PsrpApp {
         cx.notify();
     }
 
+    fn cycle_framegen(&mut self, cx: &mut Context<Self>) {
+        self.output_mode.framegen = self.output_mode.framegen.next();
+        self.shared.lock().unwrap().output = self.output_mode;
+        cx.notify();
+    }
+
     /// Briefly press a virtual button (e.g. the PS logo in the bottom bar).
     fn pulse_button(&self, button: Button) {
-        let Some(cmd) = self.pump_cmd.clone() else { return };
+        let Some(cmd) = self.pump_cmd.clone() else {
+            return;
+        };
         let mut state = self.controller.clone();
         state.set_pressed(button, true);
         let _ = cmd.send(PumpCmd::ControllerState(state.clone()));
         let mut release = state;
         release.set_pressed(button, false);
-        let _ = std::thread::Builder::new().name("kairo-pulse".into()).spawn(move || {
-            std::thread::sleep(Duration::from_millis(120));
-            let _ = cmd.send(PumpCmd::ControllerState(release));
-        });
+        let _ = std::thread::Builder::new()
+            .name("kairo-pulse".into())
+            .spawn(move || {
+                std::thread::sleep(Duration::from_millis(120));
+                let _ = cmd.send(PumpCmd::ControllerState(release));
+            });
     }
 
     fn submit_pin(&mut self, cx: &mut Context<Self>) {
@@ -870,9 +981,16 @@ impl PsrpApp {
             } else if key == "backspace" {
                 self.psn_redirect_input.pop();
                 cx.notify();
-            } else if key == "v" && (event.keystroke.modifiers.control || event.keystroke.modifiers.platform) {
+            } else if key == "v"
+                && (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
+            {
                 self.paste_psn_redirect(cx);
-            } else if let Some(ch) = event.keystroke.key_char.as_ref().filter(|c| !c.chars().any(|ch| ch.is_control())) {
+            } else if let Some(ch) = event
+                .keystroke
+                .key_char
+                .as_ref()
+                .filter(|c| !c.chars().any(|ch| ch.is_control()))
+            {
                 self.psn_redirect_input.push_str(ch);
                 self.psn_error = None;
                 cx.notify();
@@ -1006,6 +1124,10 @@ impl PsrpApp {
                 self.cycle_output_filter(cx);
                 return;
             }
+            "b" => {
+                self.cycle_framegen(cx);
+                return;
+            }
             "1" => {
                 self.set_output_resolution(OutputResolution::Native, cx);
                 return;
@@ -1027,8 +1149,27 @@ impl PsrpApp {
         }
         let is_game_key = matches!(
             key.as_str(),
-            "up" | "down" | "left" | "right" | "enter" | "backspace" | "q" | "e" | "r" | "t"
-                | "w" | "a" | "s" | "d" | "i" | "j" | "k" | "l" | "z" | "x"
+            "up" | "down"
+                | "left"
+                | "right"
+                | "enter"
+                | "backspace"
+                | "q"
+                | "e"
+                | "r"
+                | "t"
+                | "w"
+                | "a"
+                | "s"
+                | "d"
+                | "i"
+                | "j"
+                | "k"
+                | "l"
+                | "z"
+                | "x"
+                | "p"
+                | "v"
         );
         if is_game_key {
             // Repeated key-down events refresh the timestamp so held keys
@@ -1043,7 +1184,8 @@ impl PsrpApp {
             return;
         }
         let before = self.held_keys.len();
-        self.held_keys.retain(|_, t| t.elapsed() < Duration::from_millis(180));
+        self.held_keys
+            .retain(|_, t| t.elapsed() < Duration::from_millis(180));
         if self.held_keys.len() != before {
             self.update_controller(cx);
         }
@@ -1063,6 +1205,8 @@ impl PsrpApp {
                 "e" => state.set_pressed(Button::R1, true),
                 "r" => state.set_pressed(Button::Options, true),
                 "t" => state.set_pressed(Button::Share, true),
+                "p" => state.set_pressed(Button::Ps, true),
+                "v" => state.set_pressed(Button::Touchpad, true),
                 "z" => {
                     state.set_pressed(Button::L2, true);
                     state.l2_state = 255;
@@ -1101,7 +1245,10 @@ impl PsrpApp {
         if self.overlay_buttons & (Button::R2 as u32) != 0 {
             overlay.r2_state = 255;
         }
-        let state = merge_controller(&merge_controller(&self.keyboard_controller, &pad.state), &overlay);
+        let state = merge_controller(
+            &merge_controller(&self.keyboard_controller, &pad.state),
+            &overlay,
+        );
         self.controller = state.clone();
         if state != self.last_sent_controller {
             if let Some(cmd) = &self.pump_cmd {
@@ -1138,6 +1285,19 @@ impl PsrpApp {
             self.overlay_right = (vx, vy);
         }
         self.sync_controller();
+    }
+
+    /// Finish an active on-screen stick drag and centre the stick.
+    fn end_overlay_stick_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some((stick, _, _)) = self.overlay_drag.take() {
+            if stick == 0 {
+                self.overlay_left = (0, 0);
+            } else {
+                self.overlay_right = (0, 0);
+            }
+            self.sync_controller();
+            cx.notify();
+        }
     }
 
     // -----------------------------------------------------------------
@@ -1183,41 +1343,70 @@ impl PsrpApp {
         }
 
         // Shared state snapshot + newest frame.
-        let (stats, connected, session_id, pin_prompt, disconnected, new_frame, audio_backend, audio_samples, audio_peak, rumble) = {
+        let mut new_frame = None;
+        #[cfg(target_os = "macos")]
+        let mut new_gpu_frame = None;
+        let (
+            stats,
+            connected,
+            session_id,
+            pin_prompt,
+            disconnected,
+            audio_backend,
+            audio_samples,
+            audio_peak,
+            rumble,
+            haptic_rumble,
+        ) = {
             let mut s = self.shared.lock().unwrap();
-            let new_frame = if s.frame_seq != self.last_frame_seq {
+            if s.frame_seq != self.last_frame_seq {
                 self.last_frame_seq = s.frame_seq;
-                s.frame.take()
-            } else {
-                None
-            };
-            let snap = (
+                new_frame = s.frame.take();
+                #[cfg(target_os = "macos")]
+                {
+                    new_gpu_frame = s.gpu_frame.take();
+                }
+            }
+            (
                 s.stats.clone(),
                 s.connected,
                 s.session_id.clone(),
                 s.pin_prompt,
                 s.disconnected_reason.take(),
-                new_frame,
                 s.audio_backend.clone().unwrap_or_default(),
                 s.audio_samples,
                 s.audio_peak,
                 s.rumble,
-            );
-            snap
+                s.haptic_rumble,
+            )
         };
         self.stats = stats;
         self.audio_backend = audio_backend;
         self.audio_samples = audio_samples;
         self.audio_peak = audio_peak;
-        if rumble != self.rumble {
-            self.rumble = rumble;
-            self.gamepad.set_rumble(rumble.0, rumble.1);
+        self.haptic_rumble = haptic_rumble;
+        let combined_rumble = (rumble.0.max(haptic_rumble.0), rumble.1.max(haptic_rumble.1));
+        if combined_rumble != self.rumble {
+            self.rumble = combined_rumble;
+            self.gamepad
+                .set_rumble(combined_rumble.0, combined_rumble.1);
         }
         if connected && !session_id.is_empty() {
             self.session_id = session_id;
         }
 
-        if let Some(frame) = new_frame {
+        #[cfg(target_os = "macos")]
+        let handled_gpu_frame = if let Some(gpu_frame) = new_gpu_frame {
+            self.frame_size = (gpu_frame.width, gpu_frame.height);
+            self.gpu_frame = Some(gpu_frame);
+            self.render_image = None;
+            true
+        } else {
+            false
+        };
+        #[cfg(not(target_os = "macos"))]
+        let handled_gpu_frame = false;
+        if !handled_gpu_frame && let Some(frame) = new_frame {
             let (w, h) = (frame.width, frame.height);
             let mut rgba_bytes = frame.rgba;
             if rgba_bytes.len() == (w as usize) * (h as usize) * 4 {
@@ -1295,8 +1484,8 @@ impl PsrpApp {
 
         self.release_stale_keys(cx);
         self.sync_controller();
-        // Always repaint: statistics and the searching animation change
-        // frequently while active, and 60 Hz repaints are cheap.
+        // Always repaint: the 125 Hz tick keeps 120 Hz frame-generation
+        // presentation paced and updates statistics/animations.
         cx.notify();
     }
 
@@ -1308,14 +1497,16 @@ impl PsrpApp {
         let left: Div = if self.screen == HomeScreen::LastConsole {
             div()
         } else {
-            div().child(
-                icon_button("back", "icons/chevron-left.svg", 28, TEXT).on_click(cx.listener(|this, _, _, cx| {
-                    if this.screen == HomeScreen::Searching {
-                        this.cancel_search(cx);
-                    } else {
-                        this.back_to_last(cx);
-                    }
-                })),
+            div().flex().items_center().child(div().w(px(70.))).child(
+                icon_button("back", "icons/chevron-left.svg", 22, TEXT).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if this.screen == HomeScreen::Searching {
+                            this.cancel_search(cx);
+                        } else {
+                            this.back_to_last(cx);
+                        }
+                    },
+                )),
             )
         };
         div()
@@ -1333,40 +1524,50 @@ impl PsrpApp {
                     .items_center()
                     .gap_1()
                     .child(
-                        icon_button("help", "icons/gamepad-top.svg", 27, ICON)
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        icon_button("help", "icons/gamepad-top.svg", 21, ICON).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.show_controller_help = true;
                                 cx.notify();
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        icon_button("home-settings", "icons/gear-outline.svg", 26, ICON)
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        icon_button("home-settings", "icons/gear-outline.svg", 20, ICON).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.show_settings = true;
                                 cx.notify();
-                            })),
+                            }),
+                        ),
                     ),
             )
     }
 
     fn render_last_console(&mut self, cx: &mut Context<Self>) -> Div {
-        let (instruction, pill_label, pill_id, pill_action): (String, String, &'static str, fn(&mut Self, &mut Context<Self>)) =
-            match &self.credentials {
-                Some(creds) => (
-                    "Select the last console you connected to, or find other connections.".into(),
-                    last_console_label(creds),
-                    "connect-last",
-                    |this, cx| this.connect(cx),
-                ),
-                None => (
-                    "No console has been paired yet.".into(),
-                    "Choose Console".into(),
-                    "choose-console",
-                    |this, cx| this.open_choose_console(cx),
-                ),
-            };
-        let link_label = if self.credentials.is_some() { "Other Connections" } else { "Setup Instructions" };
-        let link_action: fn(&mut Self, &mut Context<Self>) = if self.credentials.is_some() {
+        let (instruction, pill_label, pill_id, pill_action): (
+            String,
+            String,
+            &'static str,
+            ViewAction,
+        ) = match &self.credentials {
+            Some(creds) => (
+                "Select the last console you connected to, or find other connections.".into(),
+                last_console_label(creds),
+                "connect-last",
+                |this, cx| this.connect(cx),
+            ),
+            None => (
+                "No console has been paired yet.".into(),
+                "Choose Console".into(),
+                "choose-console",
+                |this, cx| this.open_choose_console(cx),
+            ),
+        };
+        let link_label = if self.credentials.is_some() {
+            "Other Connections"
+        } else {
+            "Setup Instructions"
+        };
+        let link_action: ViewAction = if self.credentials.is_some() {
             |this, cx| this.open_choose_console(cx)
         } else {
             |this, cx| {
@@ -1384,25 +1585,35 @@ impl PsrpApp {
             .w_full()
             .child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(px(15.))
                     .text_color(rgb(TEXT_SECONDARY))
                     .child(instruction),
             )
-            .child(div().mt(px(44.)).child(icon("icons/gamepad-outline.svg", 60, 0xE5E5EA)))
             .child(
-                div().mt(px(40.)).child(
-                    white_pill(pill_id, pill_label).on_click(cx.listener(move |this, _, _, cx| pill_action(this, cx))),
+                div()
+                    .mt(px(30.))
+                    .child(icon("icons/gamepad-outline.svg", 46, 0xE5E5EA)),
+            )
+            .child(
+                div().mt(px(26.)).child(
+                    white_pill(pill_id, pill_label)
+                        .on_click(cx.listener(move |this, _, _, cx| pill_action(this, cx))),
                 ),
             )
             .child(
-                div().mt(px(22.)).child(
-                    blue_link("other-connections", link_label).on_click(cx.listener(move |this, _, _, cx| link_action(this, cx))),
+                div().mt(px(12.)).child(
+                    blue_link("other-connections", link_label)
+                        .on_click(cx.listener(move |this, _, _, cx| link_action(this, cx))),
                 ),
             );
-        if self.credentials.is_some() {
+        if self.credentials.is_some()
+            || self.psn_creds.is_some()
+            || self.options.psn_config.is_some()
+        {
             col = col.child(
-                div().mt(px(10.)).child(
-                    blue_link("psn-remote", "PSN Remote Play").on_click(cx.listener(|this, _, _, cx| this.open_psn_screen(cx))),
+                div().mt(px(6.)).child(
+                    blue_link("psn-remote", "PSN Remote Play")
+                        .on_click(cx.listener(|this, _, _, cx| this.open_psn_screen(cx))),
                 ),
             );
         }
@@ -1411,7 +1622,13 @@ impl PsrpApp {
         } else {
             "Enter  Choose console     F1  Controller help"
         };
-        col = col.child(div().mt(px(40.)).text_size(px(12.)).text_color(rgb(TEXT_TERTIARY)).child(hint));
+        col = col.child(
+            div()
+                .mt(px(40.))
+                .text_size(px(12.))
+                .text_color(rgb(TEXT_TERTIARY))
+                .child(hint),
+        );
         if let Some(notice) = &self.notice {
             col = col.child(
                 div()
@@ -1430,28 +1647,43 @@ impl PsrpApp {
     }
 
     fn render_choose_console(&mut self, cx: &mut Context<Self>) -> Div {
-        let circle = |id: &'static str, icon_path: &'static str, label: &'static str, ps5: bool, selected: bool| -> Stateful<Div> {
+        let circle = |id: &'static str,
+                      icon_path: &'static str,
+                      label: &'static str,
+                      ps5: bool,
+                      selected: bool|
+         -> Stateful<Div> {
             div()
                 .id(id)
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_4()
+                .gap_2()
                 .cursor_pointer()
                 .child(
                     div()
-                        .size(px(134.))
-                        .rounded(px(67.))
+                        .size(px(96.))
+                        .rounded(px(48.))
                         .bg(rgb(SURFACE_2))
                         .border_2()
-                        .border_color(if selected { rgb(ACCENT) } else { rgba(0x00000000) })
+                        .border_color(if selected {
+                            rgb(ACCENT)
+                        } else {
+                            rgba(0x00000000)
+                        })
                         .flex()
                         .items_center()
                         .justify_center()
                         .hover(|s| s.bg(rgb(SURFACE_3)))
-                        .child(icon(icon_path, 66, TEXT)),
+                        .child(icon(icon_path, 46, TEXT)),
                 )
-                .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(label))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT))
+                        .child(label),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.start_search(ps5, cx)))
         };
 
@@ -1464,51 +1696,69 @@ impl PsrpApp {
             .w_full()
             .child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(px(15.))
                     .text_color(rgb(TEXT_SECONDARY))
                     .child("Which do you want to connect to?"),
             )
             .child(
                 div()
-                    .mt(px(64.))
+                    .mt(px(40.))
                     .flex()
                     .items_center()
-                    .gap(px(64.))
-                    .child(circle("choose-ps5", "icons/console-ps5.svg", "PS5", true, self.choose_kbd_nav && self.choose_ps5))
-                    .child(circle("choose-ps4", "icons/console-ps4.svg", "PS4", false, self.choose_kbd_nav && !self.choose_ps5)),
+                    .gap(px(44.))
+                    .child(circle(
+                        "choose-ps5",
+                        "icons/console-ps5.svg",
+                        "PS5",
+                        true,
+                        self.choose_kbd_nav && self.choose_ps5,
+                    ))
+                    .child(circle(
+                        "choose-ps4",
+                        "icons/console-ps4.svg",
+                        "PS4",
+                        false,
+                        self.choose_kbd_nav && !self.choose_ps5,
+                    )),
             )
             .child(
                 div()
-                    .mt(px(52.))
-                    .text_size(px(12.))
+                    .mt(px(32.))
+                    .text_size(px(11.))
                     .text_color(rgb(TEXT_TERTIARY))
                     .child("← →  Select     Enter  Connect     Esc  Back"),
             )
     }
 
     fn render_psn_screen(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut col = div().flex().flex_col().items_center().justify_center().flex_1().w_full();
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .flex_1()
+            .w_full();
 
         let Some(creds) = self.psn_creds.clone() else {
             col = col
-                .child(div().text_size(px(19.)).font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT)).child("Connect over the Internet"))
-                .child(div().mt(px(36.)).child(icon("icons/remote-play-left.svg", 54, 0xE5E5EA)))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT)).child("Connect over the Internet"))
+                .child(div().mt(px(36.)).child(icon("icons/remote-play-left.svg", 42, 0xE5E5EA)))
                 .child(
                     div()
-                        .mt(px(30.))
-                        .max_w(px(560.))
-                        .text_size(px(15.))
-                        .line_height(px(23.))
+                        .mt(px(20.))
+                        .max_w(px(460.))
+                        .text_size(px(13.))
+                        .line_height(px(19.))
                         .text_color(rgb(TEXT_SECONDARY))
                         .child("Sign in with your PlayStation Network account to find your consoles and connect through PSN hole punching. The console must be registered locally first (PS5: Link Device / PS4: Add Device PIN)."),
                 )
                 .child(
-                    div().mt(px(34.)).child(
+                    div().mt(px(22.)).child(
                         white_pill("psn-login", "Log in to PSN").on_click(cx.listener(|this, _, _, cx| this.open_psn_login(cx))),
                     ),
                 )
                 .child(
-                    div().mt(px(20.)).child(
+                    div().mt(px(10.)).child(
                         blue_link("psn-back", "Back").on_click(cx.listener(|this, _, _, cx| this.back_to_last(cx))),
                     ),
                 );
@@ -1530,7 +1780,13 @@ impl PsrpApp {
         };
 
         col = col
-            .child(div().text_size(px(19.)).font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT)).child("PSN Remote Play"))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(TEXT))
+                    .child("PSN Remote Play"),
+            )
             .child(
                 div()
                     .mt(px(10.))
@@ -1541,23 +1797,41 @@ impl PsrpApp {
 
         if self.psn_devices.is_empty() {
             col = col
-                .child(div().mt(px(48.)).child(icon("icons/console-ps5.svg", 58, 0xE5E5EA)))
+                .child(
+                    div()
+                        .mt(px(32.))
+                        .child(icon("icons/console-ps5.svg", 44, 0xE5E5EA)),
+                )
                 .child(
                     div()
                         .mt(px(22.))
                         .text_size(px(15.))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child(if self.psn_status.is_empty() { "No PSN consoles found for this account.".to_string() } else { self.psn_status.clone() }),
+                        .child(if self.psn_status.is_empty() {
+                            "No PSN consoles found for this account.".to_string()
+                        } else {
+                            self.psn_status.clone()
+                        }),
                 );
         } else {
-            let mut list = div().mt(px(46.)).flex().flex_col().items_center().gap_4();
+            let mut list = div().mt(px(30.)).flex().flex_col().items_center().gap_3();
             for (i, dev) in self.psn_devices.iter().enumerate() {
-                let label = format!("{}-{}", console_label(if dev.console_type == kairo_client::psn::PsnConsoleType::Ps5 { Target::Ps5_1 } else { Target::Ps4_10 }), dev.name);
+                let label = format!(
+                    "{}-{}",
+                    console_label(
+                        if dev.console_type == kairo_client::psn::PsnConsoleType::Ps5 {
+                            Target::Ps5_1
+                        } else {
+                            Target::Ps4_10
+                        }
+                    ),
+                    dev.name
+                );
                 let duid = dev.duid.clone();
                 let ctype = dev.console_type;
-                list = list.child(
-                    white_pill(("psn-device", i), label).on_click(cx.listener(move |this, _, _, cx| this.connect_psn_device(duid.clone(), ctype, cx))),
-                );
+                list = list.child(white_pill(("psn-device", i), label).on_click(cx.listener(
+                    move |this, _, _, cx| this.connect_psn_device(duid.clone(), ctype, cx),
+                )));
             }
             col = col.child(list);
         }
@@ -1565,15 +1839,30 @@ impl PsrpApp {
         col = col
             .child(
                 div()
-                    .mt(px(34.))
+                    .mt(px(22.))
                     .flex()
                     .items_center()
-                    .gap_4()
-                    .child(blue_link("psn-refresh", "Refresh").on_click(cx.listener(|this, _, _, cx| this.refresh_psn_devices(cx))))
-                    .child(blue_link("psn-switch", "Switch Account").on_click(cx.listener(|this, _, _, cx| this.open_psn_login(cx))))
-                    .child(blue_link("psn-back", "Back").on_click(cx.listener(|this, _, _, cx| this.back_to_last(cx)))),
+                    .gap_3()
+                    .child(
+                        blue_link("psn-refresh", "Refresh")
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_psn_devices(cx))),
+                    )
+                    .child(
+                        blue_link("psn-switch", "Switch Account")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_psn_login(cx))),
+                    )
+                    .child(
+                        blue_link("psn-back", "Back")
+                            .on_click(cx.listener(|this, _, _, cx| this.back_to_last(cx))),
+                    ),
             )
-            .child(div().mt(px(26.)).text_size(px(12.)).text_color(rgb(TEXT_TERTIARY)).child("Enter  Refresh     Esc  Back"));
+            .child(
+                div()
+                    .mt(px(16.))
+                    .text_size(px(11.))
+                    .text_color(rgb(TEXT_TERTIARY))
+                    .child("Enter  Refresh     Esc  Back"),
+            );
         if let Some(err) = &self.psn_error {
             col = col.child(
                 div()
@@ -1593,7 +1882,11 @@ impl PsrpApp {
 
     fn render_searching(&mut self, cx: &mut Context<Self>) -> Div {
         let ps5 = self.discover_filter.unwrap_or(false);
-        let console_icon = if ps5 { "icons/console-ps5.svg" } else { "icons/console-ps4.svg" };
+        let console_icon = if ps5 {
+            "icons/console-ps5.svg"
+        } else {
+            "icons/console-ps4.svg"
+        };
         let searching = self.discovering || self.discover_rx.is_some();
 
         let dots = (0..3usize).map(|i| {
@@ -1621,7 +1914,7 @@ impl PsrpApp {
             .w_full()
             .child(
                 div()
-                    .text_size(px(19.))
+                    .text_size(px(16.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(if searching { TEXT } else { TEXT_SECONDARY }))
                     .child(heading),
@@ -1630,39 +1923,49 @@ impl PsrpApp {
         if searching || self.hosts.is_empty() {
             col = col.child(
                 div()
-                    .mt(px(96.))
+                    .mt(px(64.))
                     .flex()
                     .items_center()
-                    .gap(px(30.))
-                    .child(icon("icons/tablet.svg", 44, TEXT))
-                    .child(div().flex().items_center().gap(px(26.)).children(dots))
-                    .child(icon(console_icon, 44, TEXT)),
+                    .gap(px(20.))
+                    .child(icon("icons/tablet.svg", 34, TEXT))
+                    .child(div().flex().items_center().gap(px(18.)).children(dots))
+                    .child(icon(console_icon, 34, TEXT)),
             );
         }
 
         if !self.hosts.is_empty() {
-            let mut list = div().mt(px(if searching { 64. } else { 52. })).flex().flex_col().items_center().gap_4();
+            let mut list = div()
+                .mt(px(if searching { 44. } else { 36. }))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3();
             for (i, h) in self.hosts.iter().enumerate() {
                 let name = h.host_name.clone().unwrap_or_else(|| "Console".into());
                 let generation = if h.is_ps5() { "PS5" } else { "PS4" };
                 let addr = h.addr.map(|a| a.to_string()).unwrap_or_default();
                 list = list.child(
-                    white_pill(("search-host", i), format!("{generation}-{name}")).on_click(cx.listener(move |this, _, _, cx| {
-                        this.manual_host = addr.clone();
-                        this.connect(cx);
-                    })),
+                    white_pill(("search-host", i), format!("{generation}-{name}")).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.manual_host = addr.clone();
+                            this.connect(cx);
+                        }),
+                    ),
                 );
             }
             col = col.child(list);
         }
 
         let link = if searching {
-            blue_link("search-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| this.cancel_search(cx)))
+            blue_link("search-cancel", "Cancel")
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_search(cx)))
         } else {
-            blue_link("search-again", "Search Again").on_click(cx.listener(move |this, _, _, cx| {
-                this.discover_filter = Some(ps5);
-                this.start_discovery(cx);
-            }))
+            blue_link("search-again", "Search Again").on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.discover_filter = Some(ps5);
+                    this.start_discovery(cx);
+                },
+            ))
         };
         let hint = if searching {
             "Esc  Cancel"
@@ -1671,8 +1974,14 @@ impl PsrpApp {
         } else {
             "Enter  Connect     Esc  Back"
         };
-        col.child(div().mt(px(if searching { 96. } else { 40. })).child(link))
-            .child(div().mt(px(30.)).text_size(px(12.)).text_color(rgb(TEXT_TERTIARY)).child(hint))
+        col.child(div().mt(px(if searching { 64. } else { 28. })).child(link))
+            .child(
+                div()
+                    .mt(px(20.))
+                    .text_size(px(11.))
+                    .text_color(rgb(TEXT_TERTIARY))
+                    .child(hint),
+            )
     }
 
     // -----------------------------------------------------------------
@@ -1683,11 +1992,11 @@ impl PsrpApp {
         let small_pill = |id: &'static str, label: &'static str| -> Stateful<Div> {
             div()
                 .id(id)
-                .px_4()
-                .py_2()
+                .px_3()
+                .py_1()
                 .rounded(px(999.))
                 .bg(rgb(SURFACE_2))
-                .text_size(px(14.))
+                .text_size(px(12.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(TEXT))
                 .cursor_pointer()
@@ -1697,7 +2006,15 @@ impl PsrpApp {
         let redirect_display = if self.psn_redirect_input.is_empty() {
             "Paste redirect URL here ...".to_string()
         } else if self.psn_redirect_input.chars().count() > 78 {
-            let tail: String = self.psn_redirect_input.chars().rev().take(74).collect::<Vec<_>>().into_iter().rev().collect();
+            let tail: String = self
+                .psn_redirect_input
+                .chars()
+                .rev()
+                .take(74)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
             format!("…{tail}")
         } else {
             self.psn_redirect_input.clone()
@@ -1705,32 +2022,32 @@ impl PsrpApp {
         let mut card = div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .w(relative(0.92))
-            .max_w(px(680.))
-            .p(px(36.))
-            .rounded(px(28.))
+            .max_w(px(540.))
+            .p(px(24.))
+            .rounded(px(20.))
             .bg(rgb(SURFACE))
             .border_1()
             .border_color(rgba(HAIRLINE))
-            .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Log in to PSN"))
+            .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Log in to PSN"))
             .child(
                 div()
-                    .text_size(px(15.))
-                    .line_height(px(23.))
+                    .text_size(px(13.))
+                    .line_height(px(19.))
                     .text_color(rgb(TEXT_SECONDARY))
                     .child("1. Open the PSN login page and sign in.  2. When the page shows \"redirect\", copy the full URL from the address bar and paste it below."),
             )
             .child(
                 div()
-                    .p_3()
-                    .rounded(px(16.))
+                    .p_2()
+                    .rounded(px(12.))
                     .bg(rgb(BG))
                     .border_1()
                     .border_color(rgba(HAIRLINE))
                     .w_full()
-                    .text_size(px(12.))
-                    .line_height(px(18.))
+                    .text_size(px(11.))
+                    .line_height(px(16.))
                     .text_color(rgb(ACCENT_HOVER))
                     .child(self.psn_login_url.clone()),
             )
@@ -1752,9 +2069,9 @@ impl PsrpApp {
                 div()
                     .id("psn-redirect-input")
                     .w_full()
-                    .min_h(px(50.))
-                    .px(px(18.))
-                    .py_2()
+                    .min_h(px(38.))
+                    .px(px(12.))
+                    .py_1()
                     .rounded(px(999.))
                     .overflow_hidden()
                     .bg(rgb(BG))
@@ -1762,7 +2079,7 @@ impl PsrpApp {
                     .border_color(rgb(ACCENT))
                     .flex()
                     .items_center()
-                    .text_size(px(14.))
+                    .text_size(px(12.))
                     .text_color(if self.psn_redirect_input.is_empty() { rgb(TEXT_TERTIARY) } else { rgb(TEXT) })
                     .child(redirect_display)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1775,7 +2092,7 @@ impl PsrpApp {
                     .items_center()
                     .gap_3()
                     .child(small_pill("psn-paste", "Paste from Clipboard").on_click(cx.listener(|this, _, _, cx| this.paste_psn_redirect(cx))))
-                    .child(div().text_size(px(12.)).text_color(rgb(TEXT_TERTIARY)).child("or click the box and type / Ctrl+V")),
+                    .child(div().text_size(px(10.)).text_color(rgb(TEXT_TERTIARY)).child("or click the box and type / Ctrl+V")),
             );
         if let Some(err) = &self.psn_error {
             card = card.child(
@@ -1801,17 +2118,19 @@ impl PsrpApp {
                 .justify_between()
                 .child(
                     white_pill("psn-create-token", "Create Token")
-                        .w(px(300.))
-                        .h(px(54.))
-                        .text_size(px(18.))
+                        .w(px(200.))
+                        .h(px(38.))
+                        .text_size(px(14.))
                         .on_click(cx.listener(|this, _, _, cx| this.submit_psn_login(cx))),
                 )
                 .child(
-                    blue_link("psn-login-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
-                        this.show_psn_login = false;
-                        this.psn_error = None;
-                        cx.notify();
-                    })),
+                    blue_link("psn-login-cancel", "Cancel").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.show_psn_login = false;
+                            this.psn_error = None;
+                            cx.notify();
+                        },
+                    )),
                 ),
         );
         div()
@@ -1833,13 +2152,21 @@ impl PsrpApp {
                 .flex()
                 .items_start()
                 .gap_2()
-                .child(div().w(px(10.)).flex_shrink_0().text_size(px(15.)).line_height(px(23.)).text_color(rgb(TEXT_SECONDARY)).child("•"))
+                .child(
+                    div()
+                        .w(px(8.))
+                        .flex_shrink_0()
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child("•"),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
-                        .text_size(px(15.))
-                        .line_height(px(23.))
+                        .text_size(px(13.))
+                        .line_height(px(19.))
                         .text_color(rgb(TEXT_SECONDARY))
                         .child(text),
                 )
@@ -1860,34 +2187,34 @@ impl PsrpApp {
                     .flex_col()
                     .items_center()
                     .w(relative(0.92))
-                    .max_w(px(760.))
-                    .px(px(60.))
-                    .py(px(32.))
-                    .rounded(px(28.))
+                    .max_w(px(620.))
+                    .px(px(36.))
+                    .py(px(22.))
+                    .rounded(px(20.))
                     .bg(rgb(SURFACE))
                     .border_1()
                     .border_color(rgba(HAIRLINE))
-                    .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Using Your Controller"))
+                    .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Using Your Controller"))
                     .child(
                         div().mt(px(10.)).flex().items_center().justify_center().child(
                             svg()
                                 .path("icons/controller-illustration.svg")
-                                .w(px(340.))
-                                .h(px(230.))
+                                .w(px(250.))
+                                .h(px(170.))
                                 .text_color(rgb(TEXT)),
                         ),
                     )
                     .child(
                         div()
                             .w_full()
-                            .mt(px(6.))
+                            .mt(px(4.))
                             .flex()
                             .flex_col()
-                            .gap_4()
+                            .gap_3()
                             .child(
                                 div()
-                                    .text_size(px(15.))
-                                    .line_height(px(23.))
+                                    .text_size(px(13.))
+                                    .line_height(px(19.))
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .child("To pair your controller, press and hold the Create button or the SHARE button and the PS button until the light bar starts blinking. While the light bar is blinking, go to the Bluetooth settings of this device and select your controller. If the light bar is lit, your controller is connected."),
                             )
@@ -1896,7 +2223,7 @@ impl PsrpApp {
                                     .flex()
                                     .flex_col()
                                     .gap_1()
-                                    .child(div().text_size(px(15.)).line_height(px(23.)).text_color(rgb(TEXT_SECONDARY)).child("You can use the following controllers:"))
+                                    .child(div().text_size(px(13.)).line_height(px(19.)).text_color(rgb(TEXT_SECONDARY)).child("You can use the following controllers:"))
                                     .child(bullet("DualSense wireless controller"))
                                     .child(bullet("DualSense Edge wireless controller"))
                                     .child(bullet("DUALSHOCK 4 wireless controller")),
@@ -1906,7 +2233,7 @@ impl PsrpApp {
                                     .flex()
                                     .flex_col()
                                     .gap_1()
-                                    .child(div().text_size(px(15.)).line_height(px(23.)).text_color(rgb(TEXT_SECONDARY)).child("Hints"))
+                                    .child(div().text_size(px(13.)).line_height(px(19.)).text_color(rgb(TEXT_SECONDARY)).child("Hints"))
                                     .child(bullet("If you've already paired your controller, turn on the Bluetooth function of this device, and then press the PS button on your controller."))
                                     .child(bullet("If you've used your controller with another device, go to the Bluetooth settings and connect it to this device again.")),
                             )
@@ -1917,12 +2244,12 @@ impl PsrpApp {
                                 } else {
                                     "On this PC, a connected gamepad is detected automatically while streaming.".to_string()
                                 };
-                                div().text_size(px(13.)).text_color(rgb(TEXT_TERTIARY)).child(note)
+                                div().text_size(px(11.)).text_color(rgb(TEXT_TERTIARY)).child(note)
                             }),
                     )
                     .child(
-                        div().mt(px(22.)).child(
-                            white_pill("controller-ok", "OK").h(px(56.)).on_click(cx.listener(|this, _, _, cx| {
+                        div().mt(px(14.)).child(
+                            white_pill("controller-ok", "OK").h(px(40.)).on_click(cx.listener(|this, _, _, cx| {
                                 this.show_controller_help = false;
                                 cx.notify();
                             })),
@@ -1935,15 +2262,21 @@ impl PsrpApp {
         let mut card = div()
             .flex()
             .flex_col()
-            .gap_5()
+            .gap_4()
             .w(relative(0.92))
-            .max_w(px(640.))
-            .p(px(40.))
-            .rounded(px(28.))
+            .max_w(px(540.))
+            .p(px(26.))
+            .rounded(px(20.))
             .bg(rgb(SURFACE))
             .border_1()
             .border_color(rgba(HAIRLINE))
-            .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Settings"));
+            .child(
+                div()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT))
+                    .child("Settings"),
+            );
 
         // Console section
         let mut console_section = div().flex().flex_col().gap_2();
@@ -1953,14 +2286,29 @@ impl PsrpApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .py_2()
+                    .py_1()
                     .border_b_1()
                     .border_color(rgba(HAIRLINE))
-                    .child(div().text_size(px(15.)).text_color(rgb(TEXT_SECONDARY)).child(label))
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT)).child(value))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(TEXT))
+                            .child(value),
+                    )
             };
             let pad = self.gamepad.snapshot();
-            let controller_value = if pad.connected { pad.name.clone() } else { "Keyboard (no gamepad detected)".into() };
+            let controller_value = if pad.connected {
+                pad.name.clone()
+            } else {
+                "Keyboard (no gamepad detected)".into()
+            };
             console_section = console_section
                 .child(row("Console", last_console_label(creds)))
                 .child(row("Address", creds.host.clone()))
@@ -1970,19 +2318,19 @@ impl PsrpApp {
             console_section = console_section
                 .child(
                     div()
-                        .text_size(px(15.))
-                        .line_height(px(22.))
+                        .text_size(px(13.))
+                        .line_height(px(19.))
                         .text_color(rgb(TEXT_SECONDARY))
                         .child("Pair once with the PIN shown on your console, then start this app in the same folder as kairo.json:"),
                 )
                 .child(
                     div()
-                        .p_3()
-                        .rounded(px(12.))
+                        .p_2()
+                        .rounded(px(10.))
                         .bg(rgb(BG))
                         .border_1()
                         .border_color(rgba(HAIRLINE))
-                        .text_size(px(12.))
+                        .text_size(px(11.))
                         .text_color(rgb(ACCENT_HOVER))
                         .child("kairo register <console-ip> --pin <8 digits> \\\n  --account-id <base64> --save kairo.json"),
                 );
@@ -1995,8 +2343,8 @@ impl PsrpApp {
             div()
                 .flex()
                 .flex_col()
-                .gap_3()
-                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("STREAM"))
+                .gap_2()
+                .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("STREAM"))
                 .child(
                     div()
                         .flex()
@@ -2009,9 +2357,9 @@ impl PsrpApp {
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(px(12.))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("4K 120 Hz upscaling · Opus 48 kHz stereo · Senkusha MTU/RTT probe"),
+                        .child("4K 120 Hz upscaling + frame generation · Opus 48 kHz stereo · Senkusha MTU/RTT probe"),
                 ),
         );
 
@@ -2021,28 +2369,52 @@ impl PsrpApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex().items_center().gap_1().children(keys.iter().map(|k| keycap(*k))))
-                .child(div().text_size(px(13.)).text_color(rgb(TEXT_SECONDARY)).child(label))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .children(keys.iter().map(|k| keycap(*k))),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(label),
+                )
         };
         let left_controls = div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("CONTROLS"))
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(TEXT_TERTIARY))
+                    .child("CONTROLS"),
+            )
             .child(control_row(&["Arrows"], "D-pad"))
             .child(control_row(&["Enter", "Backspace"], "Cross / Circle"))
             .child(control_row(&["Q", "E"], "L1 / R1"))
             .child(control_row(&["W", "A", "S", "D"], "Left stick"))
             .child(control_row(&["I", "J", "K", "L"], "Right stick"))
             .child(control_row(&["Z", "X"], "L2 / R2"))
+            .child(control_row(&["P", "V"], "PS / Touchpad"))
             .child(control_row(&["Esc"], "Disconnect"));
         let right_controls = div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("STREAM SHORTCUTS"))
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(TEXT_TERTIARY))
+                    .child("STREAM SHORTCUTS"),
+            )
             .child(control_row(&["1", "2", "3"], "Native / 1440p / 4K 120Hz"))
-            .child(control_row(&["F"], "Cycle upscale filter"))
+            .child(control_row(&["F", "B"], "Upscale filter / framegen"))
             .child(control_row(&["G"], "Stream settings"))
             .child(control_row(&["H", "O"], "HUD / Touch overlay"))
             .child(control_row(&["M"], "Mute microphone"))
@@ -2051,17 +2423,21 @@ impl PsrpApp {
             div()
                 .flex()
                 .items_start()
-                .gap_6()
+                .gap_4()
                 .child(div().flex_1().min_w(px(0.)).child(left_controls))
                 .child(div().flex_1().min_w(px(0.)).child(right_controls)),
         );
 
         card = card.child(
             div().flex().justify_center().child(
-                white_pill("settings-done", "Done").w(px(300.)).h(px(54.)).text_size(px(18.)).on_click(cx.listener(|this, _, _, cx| {
-                    this.show_settings = false;
-                    cx.notify();
-                })),
+                white_pill("settings-done", "Done")
+                    .w(px(200.))
+                    .h(px(38.))
+                    .text_size(px(14.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_settings = false;
+                        cx.notify();
+                    })),
             ),
         );
 
@@ -2087,7 +2463,13 @@ impl PsrpApp {
         let (left_stick, right_stick) = (self.overlay_left, self.overlay_right);
 
         // Positioned Zacksly SVG art (non-interactive; tight hit areas below).
-        let art = |left: f32, top: f32, size: f32, path: &'static str, glow: &'static str, active: bool| -> Div {
+        let art = |left: f32,
+                   top: f32,
+                   size: f32,
+                   path: &'static str,
+                   glow: &'static str,
+                   active: bool|
+         -> Div {
             div()
                 .absolute()
                 .left(px(left))
@@ -2096,19 +2478,29 @@ impl PsrpApp {
         };
 
         // Tight interactive hit area for a control.
-        let hit = |id: &'static str, left: f32, top: f32, w: f32, h: f32, b: Button| -> Stateful<Div> {
-            div()
-                .id(id)
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(w))
-                .h(px(h))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.press_overlay(b, cx)))
-                .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, cx| this.release_overlay(b, cx)))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| this.release_overlay(b, cx)))
-        };
+        let hit =
+            |id: &'static str, left: f32, top: f32, w: f32, h: f32, b: Button| -> Stateful<Div> {
+                div()
+                    .id(id)
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(w))
+                    .h(px(h))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.press_overlay(b, cx)),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.release_overlay(b, cx)),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.release_overlay(b, cx)),
+                    )
+            };
 
         let stick_art = |left: f32, top: f32, size: f32, sx: i16, sy: i16| -> Div {
             let active = sx != 0 || sy != 0;
@@ -2118,14 +2510,18 @@ impl PsrpApp {
                 .absolute()
                 .left(px(left))
                 .top(px(top))
-                .child(overlay_art("overlay/stick-ring.svg", "overlay/glow-stick-ring.svg", size, false))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(dx))
-                        .top(px(dy))
-                        .child(overlay_art("overlay/stick-knob.svg", "overlay/glow-stick-knob.svg", size, active)),
-                )
+                .child(overlay_art(
+                    "overlay/stick-ring.svg",
+                    "overlay/glow-stick-ring.svg",
+                    size,
+                    false,
+                ))
+                .child(div().absolute().left(px(dx)).top(px(dy)).child(overlay_art(
+                    "overlay/stick-knob.svg",
+                    "overlay/glow-stick-knob.svg",
+                    size,
+                    active,
+                )))
         };
 
         let drag_move = cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
@@ -2139,40 +2535,37 @@ impl PsrpApp {
             }
         });
         let drag_end = cx.listener(|this, _: &MouseUpEvent, _, cx| {
-            if let Some((stick, _, _)) = this.overlay_drag.take() {
-                if stick == 0 {
-                    this.overlay_left = (0, 0);
-                } else {
-                    this.overlay_right = (0, 0);
-                }
-                this.sync_controller();
-                cx.notify();
-            }
+            this.end_overlay_stick_drag(cx);
         });
         let drag_end_out = cx.listener(|this, _: &MouseUpEvent, _, cx| {
-            if let Some((stick, _, _)) = this.overlay_drag.take() {
-                if stick == 0 {
-                    this.overlay_left = (0, 0);
-                } else {
-                    this.overlay_right = (0, 0);
-                }
-                this.sync_controller();
-                cx.notify();
-            }
+            this.end_overlay_stick_drag(cx);
         });
-        let stick_hit = |id: &'static str, left: f32, top: f32, size: f32, idx: u8| -> Stateful<Div> {
-            div()
-                .id(id)
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .size(px(size))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    this.overlay_drag = Some((idx, ev.position.x.as_f32(), ev.position.y.as_f32()));
-                    cx.notify();
-                }))
-        };
+        let stick_hit =
+            |id: &'static str, left: f32, top: f32, size: f32, idx: u8| -> Stateful<Div> {
+                div()
+                    .id(id)
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .size(px(size))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.overlay_drag =
+                                Some((idx, ev.position.x.as_f32(), ev.position.y.as_f32()));
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.end_overlay_stick_drag(cx)),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.end_overlay_stick_drag(cx)),
+                    )
+            };
 
         let mut root = div()
             .absolute()
@@ -2186,12 +2579,51 @@ impl PsrpApp {
             // the label following the shape. The pair is stacked along the 45°
             // tilt axis with a ~2px gap between L1/L2 and R1/R2; bumpers are
             // drawn on top of the triggers.
-            .child(shoulder_art(97., 347., 160., "overlay/l2.svg", "overlay/glow-l2.svg", is_down(Button::L2), -45.))
-            .child(shoulder_art(1353., 347., 160., "overlay/r2.svg", "overlay/glow-r2.svg", is_down(Button::R2), 45.))
-            .child(shoulder_art(58., 308., 124., "overlay/l1.svg", "overlay/glow-l1.svg", is_down(Button::L1), -45.))
-            .child(shoulder_art(1423., 302., 135., "overlay/r1.svg", "overlay/glow-r1.svg", is_down(Button::R1), 45.))
+            .child(shoulder_art(
+                97.,
+                347.,
+                160.,
+                "overlay/l2.svg",
+                "overlay/glow-l2.svg",
+                is_down(Button::L2),
+                -45.,
+            ))
+            .child(shoulder_art(
+                1353.,
+                347.,
+                160.,
+                "overlay/r2.svg",
+                "overlay/glow-r2.svg",
+                is_down(Button::R2),
+                45.,
+            ))
+            .child(shoulder_art(
+                58.,
+                308.,
+                124.,
+                "overlay/l1.svg",
+                "overlay/glow-l1.svg",
+                is_down(Button::L1),
+                -45.,
+            ))
+            .child(shoulder_art(
+                1423.,
+                302.,
+                135.,
+                "overlay/r1.svg",
+                "overlay/glow-r1.svg",
+                is_down(Button::R1),
+                45.,
+            ))
             // D-pad: Zacksly D-Pad asset + blue active-petal overlay per direction
-            .child(art(15., 515., 250., "overlay/dpad.svg", "overlay/glow-dpad.svg", false));
+            .child(art(
+                15.,
+                515.,
+                250.,
+                "overlay/dpad.svg",
+                "overlay/glow-dpad.svg",
+                false,
+            ));
         for (b, path) in [
             (Button::DpadUp, "overlay/dpad-up-active.svg"),
             (Button::DpadDown, "overlay/dpad-down-active.svg"),
@@ -2203,28 +2635,56 @@ impl PsrpApp {
             }
         }
         // Face buttons: actual Zacksly Triangle / Square / Circle / Cross assets
-        root.child(art(1398., 512., 104., "overlay/triangle.svg", "overlay/glow-triangle.svg", is_down(Button::Pyramid)))
-            .child(art(1322., 588., 104., "overlay/square.svg", "overlay/glow-square.svg", is_down(Button::Box)))
-            .child(art(1474., 588., 104., "overlay/circle.svg", "overlay/glow-circle.svg", is_down(Button::Moon)))
-            .child(art(1398., 664., 104., "overlay/cross.svg", "overlay/glow-cross.svg", is_down(Button::Cross)))
-            // Analog sticks (ring + draggable knob)
-            .child(stick_art(167., 717., 136., left_stick.0, left_stick.1))
-            .child(stick_art(1287., 717., 136., right_stick.0, right_stick.1))
-            // Tight hit areas (after the art so they sit on top)
-            .child(hit("ov-l2", 112., 362., 130., 130., Button::L2))
-            .child(hit("ov-r2", 1368., 362., 130., 130., Button::R2))
-            .child(hit("ov-l1", 70., 320., 100., 100., Button::L1))
-            .child(hit("ov-r1", 1440., 319., 100., 100., Button::R1))
-            .child(hit("ov-up", 106., 550., 68., 78., Button::DpadUp))
-            .child(hit("ov-down", 106., 652., 68., 78., Button::DpadDown))
-            .child(hit("ov-left", 55., 606., 78., 68., Button::DpadLeft))
-            .child(hit("ov-right", 152., 606., 78., 68., Button::DpadRight))
-            .child(hit("ov-triangle", 1413., 527., 74., 74., Button::Pyramid))
-            .child(hit("ov-square", 1337., 603., 74., 74., Button::Box))
-            .child(hit("ov-circle", 1489., 603., 74., 74., Button::Moon))
-            .child(hit("ov-cross", 1413., 679., 74., 74., Button::Cross))
-            .child(stick_hit("ov-lstick", 185., 735., 100., 0))
-            .child(stick_hit("ov-rstick", 1305., 735., 100., 1))
+        root.child(art(
+            1398.,
+            512.,
+            104.,
+            "overlay/triangle.svg",
+            "overlay/glow-triangle.svg",
+            is_down(Button::Pyramid),
+        ))
+        .child(art(
+            1322.,
+            588.,
+            104.,
+            "overlay/square.svg",
+            "overlay/glow-square.svg",
+            is_down(Button::Box),
+        ))
+        .child(art(
+            1474.,
+            588.,
+            104.,
+            "overlay/circle.svg",
+            "overlay/glow-circle.svg",
+            is_down(Button::Moon),
+        ))
+        .child(art(
+            1398.,
+            664.,
+            104.,
+            "overlay/cross.svg",
+            "overlay/glow-cross.svg",
+            is_down(Button::Cross),
+        ))
+        // Analog sticks (ring + draggable knob)
+        .child(stick_art(167., 717., 136., left_stick.0, left_stick.1))
+        .child(stick_art(1287., 717., 136., right_stick.0, right_stick.1))
+        // Tight hit areas (after the art so they sit on top)
+        .child(hit("ov-l2", 112., 362., 130., 130., Button::L2))
+        .child(hit("ov-r2", 1368., 362., 130., 130., Button::R2))
+        .child(hit("ov-l1", 70., 320., 100., 100., Button::L1))
+        .child(hit("ov-r1", 1440., 319., 100., 100., Button::R1))
+        .child(hit("ov-up", 106., 550., 68., 78., Button::DpadUp))
+        .child(hit("ov-down", 106., 652., 68., 78., Button::DpadDown))
+        .child(hit("ov-left", 55., 606., 78., 68., Button::DpadLeft))
+        .child(hit("ov-right", 152., 606., 78., 68., Button::DpadRight))
+        .child(hit("ov-triangle", 1413., 527., 74., 74., Button::Pyramid))
+        .child(hit("ov-square", 1337., 603., 74., 74., Button::Box))
+        .child(hit("ov-circle", 1489., 603., 74., 74., Button::Moon))
+        .child(hit("ov-cross", 1413., 679., 74., 74., Button::Cross))
+        .child(stick_hit("ov-lstick", 185., 735., 100., 0))
+        .child(stick_hit("ov-rstick", 1305., 735., 100., 1))
     }
 
     fn render_stream_settings(&mut self, cx: &mut Context<Self>) -> Div {
@@ -2244,20 +2704,18 @@ impl PsrpApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .py_2()
+                .py_1()
                 .rounded(px(999.))
-                .bg(if active { rgb(0x3A3A3C) } else { rgba(0x00000000) })
+                .bg(if active {
+                    rgb(0x3A3A3C)
+                } else {
+                    rgba(0x00000000)
+                })
                 .text_color(rgb(TEXT))
-                .text_size(px(14.))
+                .text_size(px(12.))
                 .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
-                .hover(move |s| {
-                    if active {
-                        s
-                    } else {
-                        s.bg(rgba(0xFFFFFF0F))
-                    }
-                })
+                .hover(move |s| if active { s } else { s.bg(rgba(0xFFFFFF0F)) })
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_output_resolution(res, cx)))
         });
@@ -2270,16 +2728,32 @@ impl PsrpApp {
                 .justify_between()
                 .w_full()
                 .cursor_pointer()
-                .child(div().text_size(px(15.)).text_color(rgb(TEXT)).child(label))
+                .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child(label))
                 .child(toggle_switch(on))
         };
 
         let s = &self.stats;
         let stats_line = if s.width > 0 {
-            format!(
-                "{}×{} → {}×{} · {:.1} fps · decode {:.1} ms · upscale {:.1} ms",
-                s.source_width, s.source_height, s.width, s.height, s.fps, s.decode_ms, s.upscale_ms
-            )
+            let mut line = format!(
+                "{}×{} → {}×{} · {:.1} fps · decode {:.1} ms",
+                s.source_width, s.source_height, s.width, s.height, s.fps, s.decode_ms
+            );
+            if let Some(backend) = &s.gpu_backend {
+                line.push_str(&format!(" · {backend} {:.1} ms", s.gpu_ms));
+            } else {
+                line.push_str(&format!(" · upscale {:.1} ms", s.upscale_ms));
+            }
+            if s.generated_frames > 0 {
+                if s.gpu_backend.is_some() {
+                    line.push_str(&format!(" · FG ({} gen)", s.generated_frames));
+                } else {
+                    line.push_str(&format!(
+                        " · FG {:.1} ms ({} gen)",
+                        s.framegen_ms, s.generated_frames
+                    ));
+                }
+            }
+            line
         } else {
             "Waiting for video ...".to_string()
         };
@@ -2298,11 +2772,11 @@ impl PsrpApp {
                 div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .w(relative(0.92))
-            .max_w(px(460.))
-            .p(px(28.))
-            .rounded(px(28.))
+            .max_w(px(380.))
+            .p(px(20.))
+            .rounded(px(20.))
             .bg(rgb(SURFACE))
             .border_1()
             .border_color(rgba(HAIRLINE))
@@ -2311,11 +2785,11 @@ impl PsrpApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Stream Settings"))
+                    .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Stream Settings"))
                     .child(
-                        icon_button("stream-settings-close", "icons/close.svg", 18, ICON)
-                            .size(px(32.))
-                            .rounded(px(16.))
+                        icon_button("stream-settings-close", "icons/close.svg", 14, ICON)
+                            .size(px(26.))
+                            .rounded(px(13.))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.show_stream_settings = false;
                                 cx.notify();
@@ -2326,8 +2800,8 @@ impl PsrpApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("OUTPUT"))
+                    .gap_1()
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("OUTPUT"))
                     .child(
                         div()
                             .flex()
@@ -2344,17 +2818,17 @@ impl PsrpApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("UPSCALE FILTER"))
+                    .gap_1()
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("UPSCALE FILTER"))
                     .child(
                         div()
                             .id("stream-filter")
                             .flex()
                             .items_center()
                             .justify_between()
-                            .px_3()
-                            .py_2()
-                            .rounded(px(12.))
+                            .px_2()
+                            .py_1()
+                            .rounded(px(10.))
                             .bg(rgb(SURFACE_2))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(SURFACE_3)))
@@ -2363,10 +2837,10 @@ impl PsrpApp {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(icon("icons/magic-wand-bold.svg", 16, TEXT_SECONDARY))
-                                    .child(div().text_size(px(15.)).text_color(rgb(TEXT)).child(current.filter.label())),
+                                    .child(icon("icons/magic-wand-bold.svg", 13, TEXT_SECONDARY))
+                                    .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child(current.filter.label())),
                             )
-                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(ACCENT)).child("Change"))
+                            .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(ACCENT)).child("Change"))
                             .on_click(cx.listener(|this, _, _, cx| this.cycle_output_filter(cx))),
                     ),
             )
@@ -2374,7 +2848,30 @@ impl PsrpApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap_1()
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT_TERTIARY)).child("FRAME GENERATION (120 Hz)"))
+                    .child(
+                        div()
+                            .id("stream-framegen")
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(10.))
+                            .bg(rgb(SURFACE_2))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(SURFACE_3)))
+                            .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child(current.framegen.label()))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(ACCENT)).child("Cycle"))
+                            .on_click(cx.listener(|this, _, _, cx| this.cycle_framegen(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
                     .child(toggle_row("toggle-hud", "Performance overlay", self.show_hud).on_click(cx.listener(|this, _, _, cx| {
                         this.show_hud = !this.show_hud;
                         cx.notify();
@@ -2386,14 +2883,14 @@ impl PsrpApp {
             )
             .child(
                 div()
-                    .p_3()
-                    .rounded(px(12.))
+                    .p_2()
+                    .rounded(px(10.))
                     .bg(rgb(BG))
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(12.))
-                    .line_height(px(18.))
+                    .text_size(px(10.))
+                    .line_height(px(15.))
                     .text_color(rgb(TEXT_SECONDARY))
                     .child(stats_line)
                     .child({
@@ -2414,14 +2911,14 @@ impl PsrpApp {
             )
             .child(
                 div()
-                    .text_size(px(11.))
-                    .line_height(px(17.))
+                    .text_size(px(9.))
+                    .line_height(px(13.))
                     .text_color(rgb(TEXT_TERTIARY))
-                    .child("Desktop: drag the on-screen sticks or click buttons. Keys: G settings · H HUD · O overlay · F filter · 1/2/3 output · M mute · F1 help · Esc disconnect."),
+                    .child("Desktop: drag the on-screen sticks or click buttons. Keys: G settings · H HUD · O overlay · F filter · B framegen · 1/2/3 output · M mute · P PS · V touchpad · F1 help · Esc disconnect."),
             )
             .child(
                 div().flex().justify_center().child(
-                    white_pill("stream-settings-done", "Done").w_full().h(px(48.)).text_size(px(16.)).on_click(cx.listener(|this, _, _, cx| {
+                    white_pill("stream-settings-done", "Done").w_full().h(px(36.)).text_size(px(13.)).on_click(cx.listener(|this, _, _, cx| {
                         this.show_stream_settings = false;
                         cx.notify();
                     })),
@@ -2435,7 +2932,13 @@ impl PsrpApp {
         let upscaled = s.width > 0 && (s.width != s.source_width || s.height != s.source_height);
         let output_label = if s.width > 0 {
             if upscaled {
-                format!("{}×{} · 120 Hz", s.width, s.height)
+                if self.output_mode.framegen.is_enabled() {
+                    format!("{}×{} · 120 Hz · FG", s.width, s.height)
+                } else {
+                    format!("{}×{} · 120 Hz", s.width, s.height)
+                }
+            } else if self.output_mode.framegen.is_enabled() {
+                format!("{}×{} · 120 Hz · FG", s.width, s.height)
             } else {
                 format!("{}×{} · native", s.width, s.height)
             }
@@ -2445,31 +2948,53 @@ impl PsrpApp {
 
         // Performance HUD lives in the top black bar, centred.
         let hud = if self.show_hud {
-            div()
+            let hud = div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .px_3()
                 .py_1()
-                .child(hud_chip("icons/bolt-bold.svg", format!("{:.1} fps", s.fps), false))
+                .child(hud_chip(
+                    "icons/bolt-bold.svg",
+                    format!("{:.1} fps", s.fps),
+                    false,
+                ))
                 .child(hud_sep())
-                .child(hud_chip("icons/download-bold.svg", format!("{:.2} Mbit/s", s.mbps), false))
+                .child(hud_chip(
+                    "icons/download-bold.svg",
+                    format!("{:.2} Mbit/s", s.mbps),
+                    false,
+                ))
                 .child(hud_sep())
                 .child(hud_chip("icons/display-bold.svg", output_label, upscaled))
                 .child(hud_sep())
-                .child(hud_chip("icons/cpu-bold.svg", format!("{:.1} ms", s.decode_ms), false))
+                .child(hud_chip(
+                    "icons/cpu-bold.svg",
+                    format!("{:.1} ms", s.decode_ms),
+                    false,
+                ));
+            if let Some(backend) = &s.gpu_backend {
+                let label = backend.split('·').next().unwrap_or("GPU").trim();
+                hud.child(hud_sep()).child(hud_chip(
+                    "icons/cpu-bold.svg",
+                    format!("{label} {:.1} ms", s.gpu_ms),
+                    false,
+                ))
+            } else {
+                hud
+            }
         } else {
             div()
         };
 
-        // ---- top strip: session title + centred HUD + help/settings --------
+        // ---- top strip: session title + centred HUD + help ------------------
         let top = div()
             .relative()
             .flex()
             .items_center()
             .justify_between()
-            .h(px(54.))
-            .px(px(20.))
+            .h(px(42.))
+            .px(px(14.))
             .flex_shrink_0()
             .bg(rgb(BG_PURE))
             .child(
@@ -2478,36 +3003,34 @@ impl PsrpApp {
                     .items_center()
                     .gap_2()
                     .px_2()
-                    .child(dot(if self.stats.fps > 1.0 { SUCCESS } else { WARNING }))
+                    .child(div().w(px(56.)))
+                    .child(dot(if self.stats.fps > 1.0 {
+                        SUCCESS
+                    } else {
+                        WARNING
+                    }))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(10.))
                             .text_color(rgb(TEXT_TERTIARY))
                             .child(if self.session_id.is_empty() {
                                 "Remote Play".to_string()
                             } else {
-                                format!("Remote Play · {}", self.session_id.chars().take(10).collect::<String>())
+                                format!(
+                                    "Remote Play · {}",
+                                    self.session_id.chars().take(10).collect::<String>()
+                                )
                             }),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        icon_button("stream-help", "icons/gamepad-top.svg", 24, ICON).on_click(cx.listener(|this, _, _, cx| {
-                            this.show_controller_help = true;
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        icon_button("stream-settings", "icons/gear-outline.svg", 23, ICON).on_click(cx.listener(|this, _, _, cx| {
-                            this.show_stream_settings = !this.show_stream_settings;
-                            cx.notify();
-                        })),
-                    ),
-            )
+            .child(div().flex().items_center().gap_1().child(
+                icon_button("stream-help", "icons/gamepad-top.svg", 18, ICON).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.show_controller_help = true;
+                        cx.notify();
+                    }),
+                ),
+            ))
             .child(
                 div()
                     .absolute()
@@ -2521,8 +3044,9 @@ impl PsrpApp {
             );
 
         // ---- video layer ---------------------------------------------------
-        let video = match &self.render_image {
-            Some(image) => div()
+        #[cfg(target_os = "macos")]
+        let gpu_video = self.gpu_frame.as_ref().map(|frame| {
+            div()
                 .absolute()
                 .top_0()
                 .left_0()
@@ -2530,62 +3054,102 @@ impl PsrpApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(img(image.clone()).object_fit(ObjectFit::Contain).size_full()),
-            None => div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(icon("icons/refresh-bold.svg", 28, TEXT_SECONDARY))
-                .child(div().text_size(px(14.)).text_color(rgb(TEXT_SECONDARY)).child("Waiting for the first video frame ...")),
+                .child(
+                    surface(frame.clone_buffer())
+                        .object_fit(ObjectFit::Contain)
+                        .size_full(),
+                )
+        });
+        #[cfg(not(target_os = "macos"))]
+        let gpu_video: Option<Div> = None;
+        let video = if let Some(video) = gpu_video {
+            video
+        } else {
+            match &self.render_image {
+                Some(image) => div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        img(image.clone())
+                            .object_fit(ObjectFit::Contain)
+                            .size_full(),
+                    ),
+                None => div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(icon("icons/refresh-bold.svg", 28, TEXT_SECONDARY))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child("Waiting for the first video frame ..."),
+                    ),
+            }
         };
 
-        let overlay = if self.show_overlay { self.render_touch_overlay(cx) } else { div() };
-        let settings_panel = if self.show_stream_settings { self.render_stream_settings(cx) } else { div() };
+        let overlay = if self.show_overlay {
+            self.render_touch_overlay(cx)
+        } else {
+            div()
+        };
+        let settings_panel = if self.show_stream_settings {
+            self.render_stream_settings(cx)
+        } else {
+            div()
+        };
 
         // ---- bottom toolbar (iPad Remote Play chrome) ----------------------
         let bottom = div()
             .flex()
             .items_center()
             .justify_between()
-            .h(px(72.))
-            .px(px(24.))
+            .h(px(56.))
+            .px(px(16.))
             .flex_shrink_0()
             .bg(rgb(BG_PURE))
             .child(
-                icon_button("bar-gear", "icons/gear-outline.svg", 24, TEXT_SECONDARY).on_click(cx.listener(|this, _, _, cx| {
-                    this.show_stream_settings = !this.show_stream_settings;
-                    cx.notify();
-                })),
+                icon_button("bar-gear", "icons/gear-outline.svg", 18, TEXT_SECONDARY).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.show_stream_settings = !this.show_stream_settings;
+                        cx.notify();
+                    }),
+                ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(34.))
-                    .child(icon("icons/remote-play-left.svg", 28, 0xB8B8BE))
+                    .gap(px(24.))
+                    .child(icon("icons/remote-play-left.svg", 22, 0xB8B8BE))
                     .child(
                         div()
                             .id("bar-ps")
-                            .size(px(44.))
+                            .size(px(34.))
                             .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(rgba(0xFFFFFF14)))
-                            .child(icon("icons/ps-badge.svg", 28, 0xB8B8BE))
+                            .child(icon("icons/ps-badge.svg", 22, 0xB8B8BE))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.pulse_button(Button::Ps);
                                 cx.notify();
                             })),
                     )
-                    .child(icon("icons/remote-play-right.svg", 28, 0xB8B8BE)),
+                    .child(icon("icons/remote-play-right.svg", 22, 0xB8B8BE)),
             )
             .child(
                 div()
@@ -2593,18 +3157,24 @@ impl PsrpApp {
                     .items_center()
                     .gap_1()
                     .child(
-                        icon_button("bar-mic", "icons/mic-mute.svg", 22, if self.mic_muted { ICON } else { TEXT }).on_click(
+                        icon_button(
+                            "bar-mic",
+                            "icons/mic-mute.svg",
+                            17,
+                            if self.mic_muted { ICON } else { TEXT },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mic_muted = !this.mic_muted;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        icon_button("bar-close", "icons/close.svg", 17, ICON).on_click(
                             cx.listener(|this, _, _, cx| {
-                                this.mic_muted = !this.mic_muted;
+                                this.disconnect();
                                 cx.notify();
                             }),
                         ),
-                    )
-                    .child(
-                        icon_button("bar-close", "icons/close.svg", 22, ICON).on_click(cx.listener(|this, _, _, cx| {
-                            this.disconnect();
-                            cx.notify();
-                        })),
                     ),
             );
 
@@ -2636,21 +3206,30 @@ impl PsrpApp {
             let filled = i < self.pin_buffer.len();
             let next = i == self.pin_buffer.len();
             let mut slot = div()
-                .size(px(42.))
-                .h(px(50.))
-                .rounded(px(12.))
+                .size(px(34.))
+                .h(px(40.))
+                .rounded(px(10.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(22.))
+                .text_size(px(18.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(if filled { "•" } else { "" });
             slot = if next {
-                slot.bg(rgba(ACCENT_SOFT)).border_2().border_color(rgb(ACCENT)).text_color(rgb(TEXT))
+                slot.bg(rgba(ACCENT_SOFT))
+                    .border_2()
+                    .border_color(rgb(ACCENT))
+                    .text_color(rgb(TEXT))
             } else if filled {
-                slot.bg(rgb(SURFACE_2)).border_1().border_color(rgb(0x48484A)).text_color(rgb(TEXT))
+                slot.bg(rgb(SURFACE_2))
+                    .border_1()
+                    .border_color(rgb(0x48484A))
+                    .text_color(rgb(TEXT))
             } else {
-                slot.bg(rgb(SURFACE_2)).border_1().border_color(rgb(0x3A3A3C)).text_color(rgb(TEXT_TERTIARY))
+                slot.bg(rgb(SURFACE_2))
+                    .border_1()
+                    .border_color(rgb(0x3A3A3C))
+                    .text_color(rgb(TEXT_TERTIARY))
             };
             slot
         });
@@ -2662,14 +3241,14 @@ impl PsrpApp {
             keys.push(
                 div()
                     .id(SharedString::from(format!("pin-{digit}")))
-                    .size(px(76.))
-                    .h(px(54.))
+                    .size(px(56.))
+                    .h(px(40.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(14.))
+                    .rounded(px(10.))
                     .bg(rgb(SURFACE_2))
-                    .text_size(px(22.))
+                    .text_size(px(17.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(TEXT))
                     .cursor_pointer()
@@ -2681,13 +3260,13 @@ impl PsrpApp {
         keys.push(
             div()
                 .id("pin-clear")
-                .size(px(76.))
-                .h(px(54.))
+                .size(px(56.))
+                .h(px(40.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(14.))
-                .text_size(px(15.))
+                .rounded(px(10.))
+                .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(ACCENT))
                 .cursor_pointer()
@@ -2701,14 +3280,14 @@ impl PsrpApp {
         keys.push(
             div()
                 .id("pin-0")
-                .size(px(76.))
-                .h(px(54.))
+                .size(px(56.))
+                .h(px(40.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(14.))
+                .rounded(px(10.))
                 .bg(rgb(SURFACE_2))
-                .text_size(px(22.))
+                .text_size(px(17.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(TEXT))
                 .cursor_pointer()
@@ -2719,14 +3298,14 @@ impl PsrpApp {
         keys.push(
             div()
                 .id("pin-ok")
-                .size(px(76.))
-                .h(px(54.))
+                .size(px(56.))
+                .h(px(40.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(27.))
+                .rounded(px(20.))
                 .bg(rgb(PILL_BG))
-                .text_size(px(15.))
+                .text_size(px(12.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(PILL_TEXT))
                 .cursor_pointer()
@@ -2750,20 +3329,20 @@ impl PsrpApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap_4()
+                    .gap_3()
                     .w(relative(0.92))
-                    .max_w(px(460.))
-                    .p(px(36.))
-                    .rounded(px(28.))
+                    .max_w(px(360.))
+                    .p(px(24.))
+                    .rounded(px(20.))
                     .bg(rgb(SURFACE))
                     .border_1()
                     .border_color(rgba(HAIRLINE))
-                    .child(icon("icons/lock-bold.svg", 40, TEXT))
-                    .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Enter your PIN"))
+                    .child(icon("icons/lock-bold.svg", 30, TEXT))
+                    .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT)).child("Enter your PIN"))
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .line_height(px(22.))
+                            .text_size(px(13.))
+                            .line_height(px(19.))
                             .text_color(rgb(TEXT_SECONDARY))
                             .child("Find the 8-digit code on your console's screen and enter it below."),
                     )
@@ -2789,11 +3368,11 @@ impl PsrpApp {
                             .flex()
                             .flex_wrap()
                             .justify_center()
-                            .gap_3()
-                            .w(px(76. * 3. + 24.))
+                            .gap_2()
+                            .w(px(56. * 3. + 16.))
                             .children(keys),
                     )
-                    .child(div().text_size(px(12.)).text_color(rgb(TEXT_TERTIARY)).child("You can also type the digits and press Enter.")),
+                    .child(div().text_size(px(10.)).text_color(rgb(TEXT_TERTIARY)).child("You can also type the digits and press Enter.")),
             )
     }
 }
@@ -2815,7 +3394,12 @@ impl Render for PsrpApp {
             .on_key_down(cx.listener(Self::handle_key));
         root = match state {
             ViewState::Home | ViewState::Connecting => {
-                let mut home = div().flex().flex_col().size_full().bg(rgb(BG)).child(self.render_home_top_bar(cx));
+                let mut home = div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .bg(rgb(BG))
+                    .child(self.render_home_top_bar(cx));
                 let body = match self.screen {
                     HomeScreen::LastConsole => self.render_last_console(cx),
                     HomeScreen::ChooseConsole => self.render_choose_console(cx),

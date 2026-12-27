@@ -28,7 +28,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-or-later"
-repository = "https://example.invalid/kairo"
+repository = "https://github.com/yiss/kairo"
 
 [workspace.dependencies]
 kairo-core = { path = "crates/kairo-core" }
@@ -48,6 +48,7 @@ k256 = { version = "0.13", features = ["ecdh", "arithmetic"] }
 rand = "0.8"
 base64 = "0.22"
 log = "0.4"
+libc = "0.2"
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -60,9 +61,9 @@ cpal = "0.18"
 ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
 gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["x11", "wayland"] }
+gpui_platform = { version = "0.3", features = ["x11", "wayland", "font-kit"] }
 
 [profile.release]
 opt-level = 3

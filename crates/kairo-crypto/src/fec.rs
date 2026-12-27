@@ -63,10 +63,9 @@ pub fn gf_div(a: u8, b: u8) -> u8 {
 /// Build the `m x k` Cauchy coding matrix used by the console.
 pub fn cauchy_matrix(k: usize, m: usize) -> Vec<Vec<u8>> {
     let mut matrix = vec![vec![0u8; k]; m];
-    for i in 0..m {
-        for j in 0..k {
-            let x = (i ^ (m + j)) as u8;
-            matrix[i][j] = gf_inv(x);
+    for (i, row) in matrix.iter_mut().enumerate() {
+        for (j, cell) in row.iter_mut().enumerate() {
+            *cell = gf_inv((i ^ (m + j)) as u8);
         }
     }
     matrix
@@ -88,7 +87,9 @@ fn invert_matrix(a: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
 
     for col in 0..n {
         // Find a pivot row.
-        let pivot = (col..n).find(|&r| aug[r][col] != 0).ok_or(Error::FecFailed)?;
+        let pivot = (col..n)
+            .find(|&r| aug[r][col] != 0)
+            .ok_or(Error::FecFailed)?;
         aug.swap(col, pivot);
         let inv_pivot = gf_inv(aug[col][col]);
         if inv_pivot != 1 {
@@ -98,13 +99,13 @@ fn invert_matrix(a: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
         }
         // Eliminate this column from every other row.
         let pivot_row = aug[col].clone();
-        for r in 0..n {
+        for (r, row) in aug.iter_mut().enumerate() {
             if r == col {
                 continue;
             }
-            let factor = aug[r][col];
+            let factor = row[col];
             if factor != 0 {
-                for (v, p) in aug[r].iter_mut().zip(&pivot_row) {
+                for (v, p) in row.iter_mut().zip(&pivot_row) {
                     *v ^= gf_mul(*p, factor);
                 }
             }
@@ -116,7 +117,13 @@ fn invert_matrix(a: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
 /// Encode: fill the `m` coding rows (indices `k..k+m`) in `frame_buf` from
 /// the `k` source rows. Rows are `stride` bytes apart, only the first
 /// `unit_size` bytes of each row are meaningful.
-pub fn encode(frame_buf: &mut [u8], unit_size: usize, stride: usize, k: usize, m: usize) -> Result<()> {
+pub fn encode(
+    frame_buf: &mut [u8],
+    unit_size: usize,
+    stride: usize,
+    k: usize,
+    m: usize,
+) -> Result<()> {
     if stride < unit_size || k == 0 || m == 0 || k + m > 256 {
         return Err(Error::InvalidData);
     }
@@ -124,15 +131,13 @@ pub fn encode(frame_buf: &mut [u8], unit_size: usize, stride: usize, k: usize, m
         return Err(Error::BufferTooSmall);
     }
     let matrix = cauchy_matrix(k, m);
-    for i in 0..m {
-        let (dst_region, src_region) = (k + i, 0..k);
+    for (i, coeff_row) in matrix.iter().enumerate() {
+        let dst_region = k + i;
         // Zero the destination row first.
         for b in 0..unit_size {
             frame_buf[stride * dst_region + b] = 0;
         }
-        let _ = src_region;
-        for j in 0..k {
-            let coeff = matrix[i][j];
+        for (j, &coeff) in coeff_row.iter().enumerate() {
             if coeff == 0 {
                 continue;
             }
@@ -231,7 +236,7 @@ pub fn decode(
     }
 
     // Recompute erased coding rows from the now-complete source rows.
-    for i in 0..m {
+    for (i, coeff_row) in matrix.iter().enumerate() {
         let idx = k + i;
         if !erased[idx] {
             continue;
@@ -240,8 +245,7 @@ pub fn decode(
         for b in 0..unit_size {
             frame_buf[row_off + b] = 0;
         }
-        for j in 0..k {
-            let coeff = matrix[i][j];
+        for (j, &coeff) in coeff_row.iter().enumerate() {
             if coeff == 0 {
                 continue;
             }
@@ -307,13 +311,20 @@ mod tests {
             }
             decode(&mut damaged, unit, stride, k, m, &erasures).unwrap();
             for i in 0..k {
-                assert_eq!(&damaged[stride * i..stride * i + unit], &reference[stride * i..stride * i + unit], "row {i} erasures {erasures:?}");
+                assert_eq!(
+                    &damaged[stride * i..stride * i + unit],
+                    &reference[stride * i..stride * i + unit],
+                    "row {i} erasures {erasures:?}"
+                );
             }
         }
 
         // Too many erasures must fail cleanly.
         let mut damaged = reference.clone();
         let erasures = [0usize, 1, 2, 3];
-        assert_eq!(decode(&mut damaged, unit, stride, k, m, &erasures), Err(Error::FecFailed));
+        assert_eq!(
+            decode(&mut damaged, unit, stride, k, m, &erasures),
+            Err(Error::FecFailed)
+        );
     }
 }

@@ -17,15 +17,17 @@ pub mod gkcrypt;
 pub mod rpcrypt;
 mod rpcrypt_tables;
 
-pub use ecdh::{Ecdh, ECDH_PUBLIC_KEY_SIZE, ECDH_SECRET_SIZE, ECDH_SIG_SIZE};
+pub use ecdh::{ECDH_PUBLIC_KEY_SIZE, ECDH_SECRET_SIZE, ECDH_SIG_SIZE, Ecdh};
 pub use fec as fec_codec;
-pub use gkcrypt::{GkCrypt, KeyState, GKCRYPT_BLOCK_SIZE, GKCRYPT_GMAC_SIZE};
-pub use rpcrypt::{Rpcrypt, RPCRYPT_KEY_SIZE};
+pub use gkcrypt::{GKCRYPT_BLOCK_SIZE, GKCRYPT_GMAC_SIZE, GkCrypt, KeyState};
+pub use rpcrypt::{RPCRYPT_KEY_SIZE, Rpcrypt};
 
 /// Fill `buf` with cryptographically secure random bytes.
 pub fn random_bytes(buf: &mut [u8]) -> kairo_core::Result<()> {
     use rand::RngCore;
-    rand::rngs::OsRng.try_fill_bytes(buf).map_err(|_| kairo_core::Error::Crypto)
+    rand::rngs::OsRng
+        .try_fill_bytes(buf)
+        .map_err(|_| kairo_core::Error::Crypto)
 }
 
 /// Lower-case hex encoding (no separators).

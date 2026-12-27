@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
-use log::{debug, info, warn};
 use kairo_core::{Error, Result, Target, VideoProfile};
 use kairo_crypto::Rpcrypt;
 use kairo_protocol::ctrl::{self as proto, CtrlMessage, Outgoing};
 use kairo_protocol::http;
 use kairo_protocol::rudp::Rudp;
+use log::{debug, info, warn};
 
 use crate::psn_holepunch;
 
@@ -43,7 +43,11 @@ pub(crate) struct CtrlParams {
     pub psn_rudp: Option<Arc<Rudp>>,
 }
 
-pub(crate) fn spawn(params: CtrlParams, events: Sender<CtrlEvent>, commands: Receiver<CtrlCommand>) {
+pub(crate) fn spawn(
+    params: CtrlParams,
+    events: Sender<CtrlEvent>,
+    commands: Receiver<CtrlCommand>,
+) {
     let _ = std::thread::Builder::new()
         .name("kairo-ctrl".into())
         .spawn(move || {
@@ -74,6 +78,14 @@ fn send_outgoing(
     // Empty payloads are sent unencrypted and do not consume a counter.
     let c = *counter;
     let bytes = proto::encode_message(rpcrypt, c, msg.msg_type, &msg.payload)?;
+    debug!(
+        target: "kairo::ctrl",
+        "CTRL send type={:#x} payload_len={} counter={} bytes={:02x?}",
+        msg.msg_type,
+        msg.payload.len(),
+        c,
+        &bytes[..bytes.len().min(40)]
+    );
     if !msg.payload.is_empty() {
         *counter += 1;
     }
@@ -87,7 +99,11 @@ fn send_outgoing(
     }
 }
 
-fn run(params: CtrlParams, events: &Sender<CtrlEvent>, commands: &Receiver<CtrlCommand>) -> Result<()> {
+fn run(
+    params: CtrlParams,
+    events: &Sender<CtrlEvent>,
+    commands: &Receiver<CtrlCommand>,
+) -> Result<()> {
     let handshake = proto::build_handshake_request(
         params.target,
         &params.host,
@@ -97,14 +113,20 @@ fn run(params: CtrlParams, events: &Sender<CtrlEvent>, commands: &Receiver<CtrlC
         &params.did,
         &params.video_profile,
     )?;
+    debug!(target: "kairo::ctrl", "CTRL handshake request:\n{}", handshake.request);
     let mut local_counter = handshake.next_local_counter;
+    // chiaki increments the local CTRL crypt counter once for PS5 over PSN RUDP.
+    if params.psn_rudp.is_some() && params.target.is_ps5() {
+        local_counter += 1;
+    }
     let mut remote_counter = 0u64;
     let mut recv_buf: Vec<u8> = Vec::new();
     let mut stream: Option<std::net::TcpStream> = None;
     let psn_rudp = params.psn_rudp.clone();
 
     let header_bytes = if let Some(rudp) = psn_rudp.as_ref() {
-        let (header_bytes, _content, _rc) = psn_holepunch::rudp_ctrl_connect(rudp, handshake.request.as_bytes())?;
+        let (header_bytes, _content, _rc) =
+            psn_holepunch::rudp_ctrl_connect(rudp, handshake.request.as_bytes())?;
         info!(target: "kairo::ctrl", "CTRL connected via PSN RUDP to {}:{}", params.host, params.port);
         header_bytes
     } else {
@@ -124,11 +146,49 @@ fn run(params: CtrlParams, events: &Sender<CtrlEvent>, commands: &Receiver<CtrlC
     if resp.code != 200 {
         return Err(Error::HttpNonOk(resp.code));
     }
-    if resp.header("RP-Prohibit").map(|v| v.trim() == "1").unwrap_or(false) {
-        return Err(Error::Protocol("console prohibits remote play (RP-Prohibit)".into()));
+    if resp
+        .header("RP-Prohibit")
+        .map(|v| v.trim() == "1")
+        .unwrap_or(false)
+    {
+        return Err(Error::Protocol(
+            "console prohibits remote play (RP-Prohibit)".into(),
+        ));
+    }
+    // RP-Server-Type is encrypted and consumes remote crypt counter 0.
+    if let Some(value) = resp.header("RP-Server-Type") {
+        use base64::Engine;
+        if let Ok(mut server_type) = base64::engine::general_purpose::STANDARD.decode(value.trim())
+            && server_type.len() == 16
+        {
+            params
+                .rpcrypt
+                .decrypt_in_place(remote_counter, &mut server_type);
+            remote_counter += 1;
+            debug!(target: "kairo::ctrl", "CTRL server type: {}", server_type[0]);
+        }
     }
 
+    let mut session_id_received = false;
+    let ctrl_started = std::time::Instant::now();
     loop {
+        // Like chiaki, fall back to a generated session id if the console
+        // does not send one, and enable features in that case.
+        if !session_id_received && ctrl_started.elapsed() >= Duration::from_secs(10) {
+            let id = proto::fallback_session_id();
+            debug!(target: "kairo::ctrl", "no SESSION_ID from console; using fallback session id {id}");
+            for msg in proto::enable_features(params.enable_dualsense, params.enable_keyboard) {
+                send_outgoing(
+                    stream.as_mut(),
+                    psn_rudp.as_deref(),
+                    &params.rpcrypt,
+                    &mut local_counter,
+                    &msg,
+                )?;
+            }
+            let _ = events.send(CtrlEvent::SessionId(id));
+            session_id_received = true;
+        }
         // 1. Outgoing commands.
         loop {
             match commands.try_recv() {
@@ -187,12 +247,16 @@ fn run(params: CtrlParams, events: &Sender<CtrlEvent>, commands: &Receiver<CtrlC
             }
             let mut payload = recv_buf[8..8 + payload_len].to_vec();
             recv_buf.drain(..8 + payload_len);
+            debug!(target: "kairo::ctrl", "CTRL message type={msg_type:#x} payload_len={payload_len} remote_counter={remote_counter}");
             if !payload.is_empty() {
-                params.rpcrypt.decrypt_in_place(remote_counter, &mut payload);
+                params
+                    .rpcrypt
+                    .decrypt_in_place(remote_counter, &mut payload);
                 remote_counter += 1;
             }
             match proto::classify_message(msg_type, payload) {
                 CtrlMessage::SessionId(p) => {
+                    session_id_received = true;
                     let id = match proto::parse_session_id(&p) {
                         Ok(id) => id,
                         Err(_) => {
@@ -200,7 +264,9 @@ fn run(params: CtrlParams, events: &Sender<CtrlEvent>, commands: &Receiver<CtrlC
                             proto::fallback_session_id()
                         }
                     };
-                    for msg in proto::enable_features(params.enable_dualsense, params.enable_keyboard) {
+                    for msg in
+                        proto::enable_features(params.enable_dualsense, params.enable_keyboard)
+                    {
                         send_outgoing(
                             stream.as_mut(),
                             psn_rudp.as_deref(),
@@ -244,7 +310,9 @@ fn run(params: CtrlParams, events: &Sender<CtrlEvent>, commands: &Receiver<CtrlC
                 CtrlMessage::DisplayB(p) => {
                     debug!(target: "kairo::ctrl", "display B state: {:?}", p);
                 }
-                CtrlMessage::KeyboardOpen(_) | CtrlMessage::KeyboardClose | CtrlMessage::KeyboardTextChange(_) => {
+                CtrlMessage::KeyboardOpen(_)
+                | CtrlMessage::KeyboardClose
+                | CtrlMessage::KeyboardTextChange(_) => {
                     debug!(target: "kairo::ctrl", "keyboard message ignored");
                 }
                 CtrlMessage::Other { msg_type, payload } => {

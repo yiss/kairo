@@ -73,7 +73,9 @@ pub fn parse_header_lines(buf: &[u8]) -> Result<Vec<(String, String)>> {
             return Err(Error::InvalidData);
         }
         let key = &line[..colon];
-        let value = line[colon + 1..].strip_prefix(' ').unwrap_or(&line[colon + 1..]);
+        let value = line[colon + 1..]
+            .strip_prefix(' ')
+            .unwrap_or(&line[colon + 1..]);
         if value.is_empty() {
             // chiaki rejects empty values; be tolerant and keep them, callers
             // validate the fields they need.
@@ -103,7 +105,10 @@ pub fn parse_response(buf: &[u8]) -> Result<(HttpResponse, usize)> {
         status_line = stripped;
     }
     let status_text = std::str::from_utf8(status_line).map_err(|_| Error::InvalidData)?;
-    let code_str = status_text.split_whitespace().next().ok_or(Error::InvalidData)?;
+    let code_str = status_text
+        .split_whitespace()
+        .next()
+        .ok_or(Error::InvalidData)?;
     let code: u16 = code_str.parse().map_err(|_| Error::InvalidData)?;
     if code == 0 {
         return Err(Error::InvalidData);

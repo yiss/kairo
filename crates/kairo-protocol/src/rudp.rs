@@ -171,7 +171,12 @@ impl SendBuffer {
             return Err(Error::InvalidData);
         }
         let was_empty = packets.is_empty();
-        packets.push(SendPacket { seq_num, tries: 0, last_send_ms: self.now_ms(), buf });
+        packets.push(SendPacket {
+            seq_num,
+            tries: 0,
+            last_send_ms: self.now_ms(),
+            buf,
+        });
         if was_empty {
             self.cv.notify_all();
         }
@@ -220,7 +225,10 @@ impl SendBuffer {
                     continue;
                 }
             }
-            let (guard, _) = match self.cv.wait_timeout(packets, Duration::from_millis(RUDP_DATA_RESEND_WAKEUP_MS)) {
+            let (guard, _) = match self
+                .cv
+                .wait_timeout(packets, Duration::from_millis(RUDP_DATA_RESEND_WAKEUP_MS))
+            {
                 Ok(v) => v,
                 Err(_) => break,
             };
@@ -282,7 +290,14 @@ impl Rudp {
                 .spawn(move || sb.run())
                 .ok()
         };
-        let mut rudp = Self { sock, counter: AtomicU16::new(0), header: 0, send, stop, thread };
+        let mut rudp = Self {
+            sock,
+            counter: AtomicU16::new(0),
+            header: 0,
+            send,
+            stop,
+            thread,
+        };
         rudp.reset_counter_header();
         Ok(rudp)
     }
@@ -302,7 +317,7 @@ impl Rudp {
 
     fn next_counter(&self) -> u16 {
         let tmp = self.counter.load(Ordering::SeqCst);
-        let next = if tmp >= u16::MAX { 0 } else { tmp + 1 };
+        let next = if tmp == u16::MAX { 0 } else { tmp + 1 };
         self.counter.store(next, Ordering::SeqCst);
         tmp
     }
@@ -324,7 +339,11 @@ impl Rudp {
 
     pub fn send_init_message(&self) -> Result<()> {
         let local_counter = self.next_counter();
-        let msg = RudpMessage::new(packet_type::INIT_REQUEST, self.init_data(local_counter), None);
+        let msg = RudpMessage::new(
+            packet_type::INIT_REQUEST,
+            self.init_data(local_counter),
+            None,
+        );
         self.send_raw(&msg.serialize())
     }
 
@@ -388,12 +407,21 @@ impl Rudp {
 
     /// Receive one RUDP message, waiting up to `timeout_ms`.
     pub fn recv_timeout(&self, timeout_ms: u64) -> Result<RudpMessage> {
-        let _ = self.sock.set_read_timeout(Some(Duration::from_millis(timeout_ms.max(1))));
+        let _ = self
+            .sock
+            .set_read_timeout(Some(Duration::from_millis(timeout_ms.max(1))));
         let mut buf = [0u8; 2048];
         match self.sock.recv(&mut buf) {
             Ok(n) if n > RUDP_HEADER_SIZE => RudpMessage::parse(&buf[..n]),
             Ok(_) => Err(Error::Network),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Err(Error::Timeout),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                Err(Error::Timeout)
+            }
             Err(_) => Err(Error::Network),
         }
     }
@@ -442,9 +470,13 @@ impl Rudp {
                 let matched = match recv_type {
                     packet_type::INIT_RESPONSE => msg.subtype == 0xD0,
                     packet_type::COOKIE_RESPONSE => msg.subtype == 0xA0,
-                    packet_type::CTRL_MESSAGE => (msg.subtype & 0x0F) == 0x2 || (msg.subtype & 0x0F) == 0x6,
+                    packet_type::CTRL_MESSAGE => {
+                        (msg.subtype & 0x0F) == 0x2 || (msg.subtype & 0x0F) == 0x6
+                    }
                     packet_type::FINISH => msg.subtype == 0xC0,
-                    other => return Err(Error::NotSupported(format!("RUDP recv type {other:#06x}"))),
+                    other => {
+                        return Err(Error::NotSupported(format!("RUDP recv type {other:#06x}")));
+                    }
                 };
                 if matched {
                     break;
@@ -456,7 +488,9 @@ impl Rudp {
             let matched = match recv_type {
                 packet_type::INIT_RESPONSE => msg.subtype == 0xD0,
                 packet_type::COOKIE_RESPONSE => msg.subtype == 0xA0,
-                packet_type::CTRL_MESSAGE => (msg.subtype & 0x0F) == 0x2 || (msg.subtype & 0x0F) == 0x6,
+                packet_type::CTRL_MESSAGE => {
+                    (msg.subtype & 0x0F) == 0x2 || (msg.subtype & 0x0F) == 0x6
+                }
                 packet_type::FINISH => msg.subtype == 0xC0,
                 _ => false,
             };
@@ -511,7 +545,11 @@ mod tests {
     #[test]
     fn message_roundtrip_with_submessage() {
         let sub = RudpMessage::new(packet_type::CTRL_MESSAGE, vec![0x12, 0x34, 1, 2, 3], None);
-        let msg = RudpMessage::new(packet_type::SESSION_MESSAGE, vec![0xAA, 0xBB, 0xCC, 0xDD], Some(sub));
+        let msg = RudpMessage::new(
+            packet_type::SESSION_MESSAGE,
+            vec![0xAA, 0xBB, 0xCC, 0xDD],
+            Some(sub),
+        );
         let raw = msg.serialize();
         assert_eq!(&raw[2..6], &RUDP_CONSTANT.to_be_bytes());
         let parsed = RudpMessage::parse(&raw).unwrap();
@@ -540,16 +578,34 @@ mod tests {
             assert_eq!(cookie.kind, packet_type::COOKIE_REQUEST);
             assert_eq!(cookie.data.len(), 14 + 4);
             assert_eq!(&cookie.data[14..], &[0xDE, 0xAD, 0xBE, 0xEF]);
-            let cookie_resp = RudpMessage::new(packet_type::COOKIE_RESPONSE, vec![0x01, 0x02, 0x03, 0x04], None);
+            let cookie_resp = RudpMessage::new(
+                packet_type::COOKIE_RESPONSE,
+                vec![0x01, 0x02, 0x03, 0x04],
+                None,
+            );
             server.send_raw(&cookie_resp.serialize()).unwrap();
             server
         });
         let init_resp = client
-            .send_recv(&[], 0, packet_type::INIT_REQUEST, packet_type::INIT_RESPONSE, 8, 3)
+            .send_recv(
+                &[],
+                0,
+                packet_type::INIT_REQUEST,
+                packet_type::INIT_RESPONSE,
+                8,
+                3,
+            )
             .expect("init response");
         assert_eq!(init_resp.data, vec![0x42; 12]);
         let cookie_resp = client
-            .send_recv(&[0xDE, 0xAD, 0xBE, 0xEF], 0, packet_type::COOKIE_REQUEST, packet_type::COOKIE_RESPONSE, 2, 3)
+            .send_recv(
+                &[0xDE, 0xAD, 0xBE, 0xEF],
+                0,
+                packet_type::COOKIE_REQUEST,
+                packet_type::COOKIE_RESPONSE,
+                2,
+                3,
+            )
             .expect("cookie response");
         assert_eq!(cookie_resp.data, vec![1, 2, 3, 4]);
         let _server = server_thread.join().unwrap();

@@ -64,7 +64,12 @@ pub fn format_state_v9(state: &ControllerState) -> [u8; FEEDBACK_STATE_BUF_SIZE_
         buf[1 + i * 2] = *v as u8;
         buf[1 + i * 2 + 1] = (*v >> 8) as u8;
     }
-    let qc = compress_quat([state.orient_x, state.orient_y, state.orient_z, state.orient_w]);
+    let qc = compress_quat([
+        state.orient_x,
+        state.orient_y,
+        state.orient_z,
+        state.orient_w,
+    ]);
     buf[0xd..0x11].copy_from_slice(&qc.to_le_bytes());
     buf[0x11..0x13].copy_from_slice(&(state.left_x as u16).to_be_bytes());
     buf[0x13..0x15].copy_from_slice(&(state.left_y as u16).to_be_bytes());
@@ -104,24 +109,24 @@ impl HistoryEvent {
         let mut buf = [0u8; HISTORY_EVENT_SIZE_MAX];
         buf[0] = 0x80;
         let (code, has_state) = match button {
-            0x1 => (0x88, true),      // cross
-            0x2 => (0x89, true),      // moon / circle
-            0x4 => (0x8a, true),      // box / square
-            0x8 => (0x8b, true),      // pyramid / triangle
-            0x10 => (0x82, true),     // dpad left
-            0x20 => (0x83, true),     // dpad right
-            0x40 => (0x80, true),     // dpad up
-            0x80 => (0x81, true),     // dpad down
-            0x100 => (0x84, true),    // L1
-            0x200 => (0x85, true),    // R1
-            0x400 => (if state != 0 { 0xaf } else { 0x8f }, false), // L3
-            0x800 => (if state != 0 { 0xb0 } else { 0x90 }, false), // R3
+            0x1 => (0x88, true),                                     // cross
+            0x2 => (0x89, true),                                     // moon / circle
+            0x4 => (0x8a, true),                                     // box / square
+            0x8 => (0x8b, true),                                     // pyramid / triangle
+            0x10 => (0x82, true),                                    // dpad left
+            0x20 => (0x83, true),                                    // dpad right
+            0x40 => (0x80, true),                                    // dpad up
+            0x80 => (0x81, true),                                    // dpad down
+            0x100 => (0x84, true),                                   // L1
+            0x200 => (0x85, true),                                   // R1
+            0x400 => (if state != 0 { 0xaf } else { 0x8f }, false),  // L3
+            0x800 => (if state != 0 { 0xb0 } else { 0x90 }, false),  // R3
             0x1000 => (if state != 0 { 0xac } else { 0x8c }, false), // options
             0x2000 => (if state != 0 { 0xad } else { 0x8d }, false), // share
             0x4000 => (if state != 0 { 0xb1 } else { 0x91 }, false), // touchpad
             0x8000 => (if state != 0 { 0xae } else { 0x8e }, false), // PS
-            0x1_0000 => (0x86, true), // L2 (analog)
-            0x2_0000 => (0x87, true), // R2 (analog)
+            0x1_0000 => (0x86, true),                                // L2 (analog)
+            0x2_0000 => (0x87, true),                                // R2 (analog)
             _ => return None,
         };
         buf[1] = code;
@@ -214,7 +219,6 @@ pub fn record_state(prev: &ControllerState, now: &ControllerState) -> Vec<Histor
     events
 }
 
-
 /// Ring buffer of the most recent history events (newest first).
 #[derive(Debug, Clone)]
 pub struct HistoryBuffer {
@@ -224,7 +228,10 @@ pub struct HistoryBuffer {
 
 impl HistoryBuffer {
     pub fn new(capacity: usize) -> Self {
-        Self { events: Vec::with_capacity(capacity), capacity }
+        Self {
+            events: Vec::with_capacity(capacity),
+            capacity,
+        }
     }
 
     /// Push an event to the front; the oldest event is dropped when full.

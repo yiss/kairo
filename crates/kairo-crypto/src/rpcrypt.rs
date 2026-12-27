@@ -33,15 +33,14 @@ pub struct Rpcrypt {
 impl std::fmt::Debug for Rpcrypt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never print key material.
-        f.debug_struct("Rpcrypt").field("target", &self.target).finish_non_exhaustive()
+        f.debug_struct("Rpcrypt")
+            .field("target", &self.target)
+            .finish_non_exhaustive()
     }
 }
 
 /// Derive `bright` and `ambassador` for the pre-10 PS4 targets.
-fn bright_ambassador_ps4_pre10(
-    nonce: &[u8; 16],
-    morning: &[u8; 16],
-) -> ([u8; 16], [u8; 16]) {
+fn bright_ambassador_ps4_pre10(nonce: &[u8; 16], morning: &[u8; 16]) -> ([u8; 16], [u8; 16]) {
     let mut ambassador = [0u8; 16];
     let mut bright = [0u8; 16];
     for i in 0..16usize {
@@ -142,7 +141,9 @@ pub fn aeropause(target: Target, key_1_off: usize, ambassador: &[u8; 16]) -> Res
     let mut out = [0u8; 16];
     for i in 0..16usize {
         let k = keys_1[i * 0x20 + (key_1_off & 0x1f)];
-        out[i] = (ambassador[i] ^ k).wrapping_add(wurzelbert).wrapping_add(i as u8);
+        out[i] = (ambassador[i] ^ k)
+            .wrapping_add(wurzelbert)
+            .wrapping_add(i as u8);
     }
     Ok(out)
 }
@@ -178,7 +179,9 @@ pub fn ambassador_from_aeropause(
     let mut out = [0u8; 16];
     for i in 0..16usize {
         let k = keys_1[i * 0x20 + (key_1_off & 0x1f)];
-        out[i] = (aeropause[i] ^ k).wrapping_add(i as u8).wrapping_sub(wurzelbert);
+        out[i] = (aeropause[i] ^ k)
+            .wrapping_add(i as u8)
+            .wrapping_sub(wurzelbert);
     }
     Ok(out)
 }
@@ -195,7 +198,11 @@ impl Rpcrypt {
     /// Initialize for the post-registration auth handshake (session + CTRL).
     pub fn init_auth(target: Target, nonce: &[u8; 16], morning: &[u8; 16]) -> Result<Self> {
         let (bright, ambassador) = bright_ambassador_keys(target, nonce, morning)?;
-        Ok(Self { target, bright, ambassador })
+        Ok(Self {
+            target,
+            bright,
+            ambassador,
+        })
     }
 
     /// Initialize for pre-10 PS4 registration (uses a fixed key XORed with the PIN).
@@ -205,7 +212,11 @@ impl Rpcrypt {
         bright[1] ^= (pin >> 16) as u8;
         bright[2] ^= (pin >> 8) as u8;
         bright[3] ^= pin as u8;
-        Self { target: Target::Ps4_9, bright, ambassador: *ambassador }
+        Self {
+            target: Target::Ps4_9,
+            bright,
+            ambassador: *ambassador,
+        }
     }
 
     /// Initialize for PS4 >= 10 / PS5 local (PIN) registration.
@@ -218,7 +229,11 @@ impl Rpcrypt {
         if target < Target::Ps4_10 || key_0_off >= 0x20 {
             return Err(Error::InvalidData);
         }
-        let keys_0: &[u8; 512] = if target.is_ps5() { &PS5_KEYS_0 } else { &PS4_KEYS_0 };
+        let keys_0: &[u8; 512] = if target.is_ps5() {
+            &PS5_KEYS_0
+        } else {
+            &PS4_KEYS_0
+        };
         let mut bright = [0u8; 16];
         for i in 0..16usize {
             bright[i] = keys_0[i * 0x20 + key_0_off];
@@ -227,7 +242,11 @@ impl Rpcrypt {
         bright[0xd] ^= (pin >> 16) as u8;
         bright[0xe] ^= (pin >> 8) as u8;
         bright[0xf] ^= pin as u8;
-        Ok(Self { target, bright, ambassador: *ambassador })
+        Ok(Self {
+            target,
+            bright,
+            ambassador: *ambassador,
+        })
     }
 
     /// Initialize for PSN (remote) registration.
@@ -240,17 +259,29 @@ impl Rpcrypt {
         data2: &[u8; 16],
     ) -> Result<Self> {
         // Encrypt customData1 using data1 as the key and data2 as the IV.
-        let custom_crypt = Self { target, bright: *data1, ambassador: *data2 };
+        let custom_crypt = Self {
+            target,
+            bright: *data1,
+            ambassador: *data2,
+        };
         let encrypted_custom_data1 = custom_crypt.encrypt(0, custom_data1)?;
         if target < Target::Ps4_10 || key_0_off >= 0x20 {
             return Err(Error::InvalidData);
         }
-        let keys_0: &[u8; 512] = if target.is_ps5() { &PS5_KEYS_0 } else { &PS4_KEYS_0 };
+        let keys_0: &[u8; 512] = if target.is_ps5() {
+            &PS5_KEYS_0
+        } else {
+            &PS4_KEYS_0
+        };
         let mut bright = [0u8; 16];
         for i in 0..16usize {
             bright[i] = keys_0[i * 0x20 + key_0_off] ^ encrypted_custom_data1[i];
         }
-        Ok(Self { target, bright, ambassador: *ambassador })
+        Ok(Self {
+            target,
+            bright,
+            ambassador: *ambassador,
+        })
     }
 
     pub fn target(&self) -> Target {
@@ -259,7 +290,8 @@ impl Rpcrypt {
 
     /// Generate the 16-byte IV for packet `counter`.
     pub fn generate_iv(&self, counter: u64) -> [u8; 16] {
-        let mut mac = HmacSha256::new_from_slice(hmac_key(self.target)).expect("HMAC accepts any key size");
+        let mut mac =
+            HmacSha256::new_from_slice(hmac_key(self.target)).expect("HMAC accepts any key size");
         mac.update(&self.ambassador);
         mac.update(&counter.to_be_bytes());
         let out = mac.finalize().into_bytes();
@@ -315,14 +347,21 @@ mod tests {
 
     #[test]
     fn bright_ambassador_ps4_pre10() {
-        let (bright, ambassador) = bright_ambassador_keys(Target::Ps4_9, &NONCE_PRE10, &MORNING_PRE10).unwrap();
+        let (bright, ambassador) =
+            bright_ambassador_keys(Target::Ps4_9, &NONCE_PRE10, &MORNING_PRE10).unwrap();
         assert_eq!(
             bright,
-            [0xa4, 0x4e, 0x2a, 0x16, 0x5e, 0x20, 0xd3, 0x0f, 0xaa, 0x11, 0x8b, 0xc7, 0x7c, 0xa7, 0xdc, 0x11]
+            [
+                0xa4, 0x4e, 0x2a, 0x16, 0x5e, 0x20, 0xd3, 0x0f, 0xaa, 0x11, 0x8b, 0xc7, 0x7c, 0xa7,
+                0xdc, 0x11
+            ]
         );
         assert_eq!(
             ambassador,
-            [0x1d, 0xa8, 0xb9, 0x1f, 0x6e, 0x26, 0x64, 0x2e, 0xbc, 0x08, 0x8b, 0x00, 0x4f, 0x01, 0x5b, 0x52]
+            [
+                0x1d, 0xa8, 0xb9, 0x1f, 0x6e, 0x26, 0x64, 0x2e, 0xbc, 0x08, 0x8b, 0x00, 0x4f, 0x01,
+                0x5b, 0x52
+            ]
         );
     }
 
@@ -336,14 +375,21 @@ mod tests {
             0x74, 0xA5, 0x9C, 0x96, 0x93, 0xC2, 0x08, 0x3B, 0xA6, 0xA8, 0x4B, 0xA0, 0x50, 0xFA,
             0x8E, 0x5A,
         ];
-        let (bright, ambassador) = bright_ambassador_keys(Target::Ps4_10, &nonce, &morning).unwrap();
+        let (bright, ambassador) =
+            bright_ambassador_keys(Target::Ps4_10, &nonce, &morning).unwrap();
         assert_eq!(
             ambassador,
-            [0x92, 0xBE, 0xE2, 0x19, 0xB9, 0xD5, 0xB1, 0xAB, 0xC6, 0x49, 0x45, 0x77, 0xA4, 0x21, 0xE9, 0xBD]
+            [
+                0x92, 0xBE, 0xE2, 0x19, 0xB9, 0xD5, 0xB1, 0xAB, 0xC6, 0x49, 0x45, 0x77, 0xA4, 0x21,
+                0xE9, 0xBD
+            ]
         );
         assert_eq!(
             bright,
-            [0x67, 0x40, 0x8C, 0x5E, 0x65, 0x66, 0x5A, 0xD2, 0x91, 0xA8, 0x32, 0xEB, 0xE2, 0xD9, 0x0A, 0xBB]
+            [
+                0x67, 0x40, 0x8C, 0x5E, 0x65, 0x66, 0x5A, 0xD2, 0x91, 0xA8, 0x32, 0xEB, 0xE2, 0xD9,
+                0x0A, 0xBB
+            ]
         );
     }
 
@@ -352,11 +398,17 @@ mod tests {
         let rp = Rpcrypt::init_auth(Target::Ps4_9, &NONCE_PRE10, &MORNING_PRE10).unwrap();
         assert_eq!(
             rp.generate_iv(0),
-            [0x06, 0x29, 0xbe, 0x04, 0xe9, 0x91, 0x1c, 0x48, 0xb4, 0x5c, 0x02, 0x6d, 0xb7, 0xb7, 0x88, 0x46]
+            [
+                0x06, 0x29, 0xbe, 0x04, 0xe9, 0x91, 0x1c, 0x48, 0xb4, 0x5c, 0x02, 0x6d, 0xb7, 0xb7,
+                0x88, 0x46
+            ]
         );
         assert_eq!(
             rp.generate_iv(0x0102030405060708),
-            [0x3f, 0xd0, 0x83, 0x0a, 0xc7, 0x30, 0xfc, 0x56, 0x75, 0x2d, 0xbe, 0xb8, 0x2c, 0x68, 0xa7, 0x04]
+            [
+                0x3f, 0xd0, 0x83, 0x0a, 0xc7, 0x30, 0xfc, 0x56, 0x75, 0x2d, 0xbe, 0xb8, 0x2c, 0x68,
+                0xa7, 0x04
+            ]
         );
     }
 
@@ -369,12 +421,18 @@ mod tests {
         let rp4 = Rpcrypt::init_regist(Target::Ps4_10, &ambassador, 0, 0).unwrap();
         assert_eq!(
             rp4.generate_iv(0),
-            [0xac, 0x48, 0x99, 0x77, 0xf9, 0x2a, 0xc5, 0x5b, 0xb9, 0x09, 0x3c, 0x33, 0xb6, 0x11, 0x3c, 0x46]
+            [
+                0xac, 0x48, 0x99, 0x77, 0xf9, 0x2a, 0xc5, 0x5b, 0xb9, 0x09, 0x3c, 0x33, 0xb6, 0x11,
+                0x3c, 0x46
+            ]
         );
         let rp5 = Rpcrypt::init_regist(Target::Ps5_1, &ambassador, 0, 0).unwrap();
         assert_eq!(
             rp5.generate_iv(0),
-            [0x90, 0x44, 0x40, 0x82, 0x73, 0xf8, 0x04, 0x4d, 0xca, 0x76, 0x7b, 0x5a, 0x16, 0x39, 0x4d, 0x64]
+            [
+                0x90, 0x44, 0x40, 0x82, 0x73, 0xf8, 0x04, 0x4d, 0xca, 0x76, 0x7b, 0x5a, 0x16, 0x39,
+                0x4d, 0x64
+            ]
         );
     }
 

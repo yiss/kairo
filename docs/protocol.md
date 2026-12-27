@@ -13,7 +13,7 @@ docs in the crates point at the specific source files.
 | Registration | TCP | 9295 | `POST .../sess/rgst` with 8-digit PIN |
 | CTRL | TCP | 9295 | Encrypted control channel (session id, PIN, heartbeats) |
 | Stream (Takion) | UDP | 9296 | Handshake, protobuf data channel, video/audio, feedback |
-| Senkusha | UDP | 9297 | MTU/RTT probe (not implemented; fallback 1454 / 1 ms) |
+| Senkusha | UDP | 9297 | MTU/RTT probe (implemented; falls back to 1454 / 1 ms) |
 
 Discovery response codes: `200` = ready, `620` = standby. Target selection
 uses `device-discovery-protocol-version` (`00030010` = PS5) and
@@ -237,11 +237,17 @@ concealment events for gaps when newer audio is buffered.
 
 ## Known deviations / shortcuts in this implementation
 
-- **Senkusha is skipped.** MTU/RTT fall back to chiaki's failure defaults
-  (1454 bytes, 1 ms, no DF flag). The LaunchSpec advertises those values.
-- **PSN remote play is not implemented** (hole punching, RUDP, PSN
-  registration). Local PIN registration and LAN sessions only.
-- **H.265** can be requested (PS5 `RP-StreamingType`) and its packet/slice
-  headers are parsed, but no H.265 decoder is wired up yet. Requesting H.264
-  (`--codec h264`, the default) works on PS5 as well.
-- **Opus audio** is depacketised and delivered, not decoded.
+- **Senkusha** runs on UDP 9297 for LAN sessions and over the punched data
+  socket for PSN sessions; MTU/RTT fall back to 1454 / 1 ms if probing fails.
+- **PSN remote play** is implemented (push notifications, OFFER/ACCEPT,
+  STUN/UPnP, 88-byte hole punching, RUDP registration/session-init/CTRL) and
+  has been validated against a physical PS5 over the internet.
+- **Keyboard channel** (`CTRL 0x0d`) is intentionally disabled: a real PS5
+  treats it as an early switch-to-stream request and crashes Remote Play
+  (`0x80108b15`). Local keyboard/gamepad input is sent as feedback packets.
+- **H.265** can be requested (PS5 `RP-StreamingType`) and decoded through the
+  FFmpeg backend; HDR metadata handling is still partial.
+- **Opus audio** is decoded to PCM with `opus1` and sent to `cpal`/the CLI
+  statistics path.
+- **LaunchSpec (`BIG`)** follows chiaki-ng's encryption: encrypt a zero buffer
+  with RPCrypt counter 0 and XOR the JSON plaintext into the keystream.

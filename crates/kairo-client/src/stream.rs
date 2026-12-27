@@ -11,7 +11,6 @@ use std::net::{ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
-use log::{debug, info, trace};
 use kairo_core::{AudioHeader, ControllerState, Error, Result, Target, VideoProfile, seq};
 use kairo_crypto::{Ecdh, GkCrypt, KeyState, Rpcrypt, gkcrypt::GKCRYPT_BLOCK_SIZE};
 use kairo_protocol::feedback::{self, HistoryBuffer, HistoryEvent};
@@ -22,6 +21,7 @@ use kairo_protocol::receiver::{
 use kairo_protocol::reorder::ReorderQueue;
 use kairo_protocol::takion::{self, AvPacket, PacketType, chunk_type, data_type};
 use kairo_protocol::tkproto::{self, Message as ProtoMessage};
+use log::{debug, info, trace};
 
 use crate::session::Event;
 
@@ -135,6 +135,7 @@ struct StreamCtx {
 
     // Handshake / stream state
     state: StreamState,
+    phase_deadline: Option<Instant>,
     early_streaminfo: Option<Vec<u8>>,
     pending_proto: Vec<u8>,
     audio_header: Option<AudioHeader>,
@@ -178,6 +179,7 @@ impl StreamCtx {
     ) -> Result<Self> {
         let sock = if let Some(sock) = params.socket {
             // PSN remote play: reuse the hole-punched, connected data socket.
+            crate::senkusha::prepare_takion_socket(&sock);
             sock.set_read_timeout(Some(Duration::from_millis(2)))?;
             let _ = sock.set_write_timeout(Some(Duration::from_millis(500)));
             sock
@@ -186,7 +188,11 @@ impl StreamCtx {
                 .to_socket_addrs()?
                 .next()
                 .ok_or(Error::InvalidData)?;
-            let bind_addr = if addr.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+            let bind_addr = if addr.is_ipv6() {
+                "[::]:0"
+            } else {
+                "0.0.0.0:0"
+            };
             let sock = UdpSocket::bind(bind_addr)?;
             sock.connect(addr)?;
             // The connected UDP socket receives ICMP port-unreachable as
@@ -227,6 +233,7 @@ impl StreamCtx {
             gkcrypt_local: None,
             gkcrypt_remote: None,
             state: StreamState::ExpectBang,
+            phase_deadline: None,
             early_streaminfo: None,
             pending_proto: Vec::new(),
             audio_header: None,
@@ -275,6 +282,7 @@ impl StreamCtx {
             self.finish(format!("failed to send BIG: {e}"));
             return;
         }
+        self.phase_deadline = Some(Instant::now() + Duration::from_secs(5));
 
         // Large enough for any UDP datagram the console may send.
         let mut recv_buf = vec![0u8; 65536];
@@ -301,6 +309,16 @@ impl StreamCtx {
 
             // 2. Timers: heartbeat, feedback, video reorder timeout.
             let now = Instant::now();
+            if self.state != StreamState::Streaming && self.phase_deadline.is_some_and(|d| now >= d)
+            {
+                let what = if self.state == StreamState::ExpectBang {
+                    "BANG"
+                } else {
+                    "STREAMINFO"
+                };
+                self.disconnected_reason = Some(format!("{what} timeout"));
+                break;
+            }
             self.tick_keepalive(now);
             self.tick_feedback(now);
             self.flush_video_queue(now);
@@ -341,7 +359,9 @@ impl StreamCtx {
 
     fn finish(&mut self, reason: String) {
         info!(target: "kairo::stream", "stream ended: {reason}");
-        self.emit(Event::Disconnected { reason: reason.clone() });
+        self.emit(Event::Disconnected {
+            reason: reason.clone(),
+        });
         let _ = self.internal_tx.send(StreamEvent::Ended(reason));
     }
 
@@ -356,7 +376,8 @@ impl StreamCtx {
                 return Err(Error::Timeout);
             }
             let remaining = deadline - now;
-            self.sock.set_read_timeout(Some(remaining.max(Duration::from_millis(1))))?;
+            self.sock
+                .set_read_timeout(Some(remaining.max(Duration::from_millis(1))))?;
             match self.sock.recv(buf) {
                 Ok(n) => return Ok(n),
                 Err(e)
@@ -365,6 +386,7 @@ impl StreamCtx {
                         std::io::ErrorKind::WouldBlock
                             | std::io::ErrorKind::TimedOut
                             | std::io::ErrorKind::Interrupted
+                            | std::io::ErrorKind::ConnectionRefused
                     ) =>
                 {
                     if Instant::now() >= deadline {
@@ -398,7 +420,10 @@ impl StreamCtx {
                     Err(Error::Timeout) => break,
                     Err(e) => return Err(e),
                 };
-                if let Ok(parsed) = takion::parse_init_ack(&buf[..n], self.tag_local, &mut self.key_state) {
+                debug!(target: "kairo::stream", "Takion handshake recv {n} bytes: {:02x?}", &buf[..n.min(32)]);
+                if let Ok(parsed) =
+                    takion::parse_init_ack(&buf[..n], self.tag_local, &mut self.key_state)
+                {
                     ack = Some(parsed);
                     break;
                 }
@@ -458,7 +483,9 @@ impl StreamCtx {
     fn alloc_key_pos(&mut self, data_size: usize) -> u64 {
         if self.gkcrypt_local.is_some() {
             let pos = self.key_pos_local;
-            self.key_pos_local = self.key_pos_local.wrapping_add(takion::key_pos_advance(data_size));
+            self.key_pos_local = self
+                .key_pos_local
+                .wrapping_add(takion::key_pos_advance(data_size));
             pos
         } else {
             0
@@ -479,7 +506,8 @@ impl StreamCtx {
         let key_pos = self.alloc_key_pos(payload.len());
         let seq = self.seq_num_local;
         self.seq_num_local = self.seq_num_local.wrapping_add(1);
-        let buf = takion::build_message_data(self.tag_remote, key_pos, flags, seq, channel, payload);
+        let buf =
+            takion::build_message_data(self.tag_remote, key_pos, flags, seq, channel, payload);
         self.send_packet(buf, key_pos)
     }
 
@@ -487,7 +515,8 @@ impl StreamCtx {
         let key_pos = self.alloc_key_pos(payload.len());
         let seq = self.seq_num_local;
         self.seq_num_local = self.seq_num_local.wrapping_add(1);
-        let buf = takion::build_message_data_cont(self.tag_remote, key_pos, flags, seq, channel, payload);
+        let buf =
+            takion::build_message_data_cont(self.tag_remote, key_pos, flags, seq, channel, payload);
         self.send_packet(buf, key_pos)
     }
 
@@ -511,6 +540,15 @@ impl StreamCtx {
             return;
         }
         let base_type = PacketType::from_byte(buf[0]);
+        if self.state != StreamState::Streaming {
+            debug!(
+                target: "kairo::stream",
+                "recv {} bytes base_type={base_type:#x} state={:?}: {:02x?}",
+                buf.len(),
+                self.state,
+                &buf[..buf.len().min(24)]
+            );
+        }
         // Authenticate everything that carries a GMAC once the remote crypt
         // is available. Handshake packets (INIT_ACK etc.) are never
         // authenticated.
@@ -518,7 +556,11 @@ impl StreamCtx {
             if let Err(e) =
                 takion::verify_packet_mac(self.gkcrypt_remote.as_mut(), &mut self.key_state, buf)
             {
-                trace!(target: "kairo::stream", "dropping packet with bad MAC (type {base_type:#x}): {e}");
+                if self.state == StreamState::Streaming {
+                    trace!(target: "kairo::stream", "dropping packet with bad MAC (type {base_type:#x}): {e}");
+                } else {
+                    debug!(target: "kairo::stream", "dropping packet with bad MAC (type {base_type:#x}): {e}");
+                }
                 return;
             }
         }
@@ -540,7 +582,7 @@ impl StreamCtx {
         let msg = match takion::parse_message(&buf[1..], self.tag_local, &mut self.key_state) {
             Ok(m) => m,
             Err(e) => {
-                trace!(target: "kairo::stream", "bad Takion control message: {e}");
+                debug!(target: "kairo::stream", "bad Takion control message ({} bytes): {e}", buf.len());
                 return;
             }
         };
@@ -582,9 +624,14 @@ impl StreamCtx {
                             });
                         }
                     }
-                    data_type::TRIGGER_EFFECTS => {
-                        trace!(target: "kairo::stream", "trigger effects packet ({} bytes)", dm.data.len());
-                    }
+                    data_type::TRIGGER_EFFECTS => match crate::TriggerEffects::parse(dm.data) {
+                        Some(effects) => self.emit(Event::TriggerEffects(effects)),
+                        None => debug!(
+                            target: "kairo::stream",
+                            "short trigger effects packet ({} bytes)",
+                            dm.data.len()
+                        ),
+                    },
                     data_type::PAD_INFO => {
                         trace!(target: "kairo::stream", "pad info packet ({} bytes)", dm.data.len());
                     }
@@ -598,7 +645,11 @@ impl StreamCtx {
             chunk_type::DATA_ACK => {
                 // Our DATA packets (BIG fragments, heartbeats, ...) are
                 // acknowledged here; nothing to retransmit for now.
-                let _ = takion::parse_data_ack(msg.payload(msg_bytes));
+                if let Ok(ack) = takion::parse_data_ack(msg.payload(msg_bytes)) {
+                    if self.state != StreamState::Streaming {
+                        debug!(target: "kairo::stream", "DATA_ACK cumulative={} rwnd={}", ack.cumulative_seq_num, ack.a_rwnd);
+                    }
+                }
             }
             other => {
                 trace!(target: "kairo::stream", "ignoring control chunk type {other:#x}");
@@ -610,14 +661,18 @@ impl StreamCtx {
         let message = match tkproto::decode_message(data) {
             Ok(m) => m,
             Err(e) => {
-                trace!(target: "kairo::stream", "failed to decode Takion protobuf ({} bytes): {e}", data.len());
+                debug!(target: "kairo::stream", "failed to decode Takion protobuf ({} bytes): {e}", data.len());
                 return;
             }
         };
         match message {
             ProtoMessage::Disconnect { reason } => {
                 info!(target: "kairo::stream", "console disconnected us: {reason}");
-                self.disconnected_reason = Some(if reason.is_empty() { "Remote disconnected".into() } else { reason });
+                self.disconnected_reason = Some(if reason.is_empty() {
+                    "Remote disconnected".into()
+                } else {
+                    reason
+                });
             }
             ProtoMessage::Bang(bang) => {
                 if self.state != StreamState::ExpectBang {
@@ -625,21 +680,29 @@ impl StreamCtx {
                     return;
                 }
                 if !bang.version_accepted {
-                    self.disconnected_reason = Some("console did not accept the Takion protocol version".into());
+                    self.disconnected_reason =
+                        Some("console did not accept the Takion protocol version".into());
                     return;
                 }
                 if !bang.encrypted_key_accepted {
-                    self.disconnected_reason = Some("console did not accept the encrypted handshake key".into());
+                    self.disconnected_reason =
+                        Some("console did not accept the encrypted handshake key".into());
                     return;
                 }
                 if bang.ecdh_pub_key.is_empty() || bang.ecdh_sig.is_empty() {
-                    self.disconnected_reason = Some("BANG is missing the console's ECDH key".into());
+                    self.disconnected_reason =
+                        Some("BANG is missing the console's ECDH key".into());
                     return;
                 }
-                let secret = match self.ecdh.derive_secret(&bang.ecdh_pub_key, &self.handshake_key, &bang.ecdh_sig) {
+                let secret = match self.ecdh.derive_secret(
+                    &bang.ecdh_pub_key,
+                    &self.handshake_key,
+                    &bang.ecdh_sig,
+                ) {
                     Ok(s) => s,
                     Err(e) => {
-                        self.disconnected_reason = Some(format!("BANG ECDH verification failed: {e}"));
+                        self.disconnected_reason =
+                            Some(format!("BANG ECDH verification failed: {e}"));
                         return;
                     }
                 };
@@ -648,11 +711,11 @@ impl StreamCtx {
                 self.gkcrypt_remote = Some(GkCrypt::new(3, &self.handshake_key, &secret));
                 self.key_pos_local = 0;
                 self.state = StreamState::ExpectStreamInfo;
-                if let Some(early) = self.early_streaminfo.take() {
-                    match tkproto::decode_message(&early) {
-                        Ok(ProtoMessage::StreamInfo(si)) => self.handle_streaminfo(si),
-                        _ => {}
-                    }
+                self.phase_deadline = Some(Instant::now() + Duration::from_secs(5));
+                if let Some(early) = self.early_streaminfo.take()
+                    && let Ok(ProtoMessage::StreamInfo(si)) = tkproto::decode_message(&early)
+                {
+                    self.handle_streaminfo(si);
                 }
             }
             ProtoMessage::StreamInfo(si) => match self.state {
@@ -663,9 +726,13 @@ impl StreamCtx {
                     }
                 }
                 StreamState::ExpectStreamInfo => self.handle_streaminfo(si),
-                StreamState::Streaming => trace!(target: "kairo::stream", "ignoring extra STREAMINFO"),
+                StreamState::Streaming => {
+                    trace!(target: "kairo::stream", "ignoring extra STREAMINFO")
+                }
             },
-            ProtoMessage::StreamInfoAck => trace!(target: "kairo::stream", "received STREAMINFOACK"),
+            ProtoMessage::StreamInfoAck => {
+                trace!(target: "kairo::stream", "received STREAMINFOACK")
+            }
             ProtoMessage::Heartbeat => trace!(target: "kairo::stream", "received HEARTBEAT"),
             ProtoMessage::Info(info) => {
                 debug!(target: "kairo::stream", "console INFO: fps={} bitrate={} target={} min={} effective_bw={} mtu={}", info.fps, info.bitrate, info.target_bitrate, info.min_bitrate, info.effective_bw, info.mtu);
@@ -674,7 +741,10 @@ impl StreamCtx {
                 trace!(target: "kairo::stream", "connection quality: target_bitrate={:?} rtt={:?} loss={:?}", q.target_bitrate, q.rtt, q.loss);
                 // Reset the stream stats window; the next interval measures
                 // the new bitrate.
-                self.video_receiver.frame_processor_mut().stream_stats.reset();
+                self.video_receiver
+                    .frame_processor_mut()
+                    .stream_stats
+                    .reset();
                 self.emit(Event::ConnectionQuality(q));
             }
             ProtoMessage::CorruptFrame { start, end } => {
@@ -710,7 +780,11 @@ impl StreamCtx {
         let profiles: Vec<VideoProfileHeader> = si
             .resolutions
             .iter()
-            .map(|r| VideoProfileHeader { width: r.width, height: r.height, header: r.video_header.clone() })
+            .map(|r| VideoProfileHeader {
+                width: r.width,
+                height: r.height,
+                header: r.video_header.clone(),
+            })
             .collect();
         self.video_receiver.set_profiles(profiles.clone());
         self.audio_receiver.reset();
@@ -727,7 +801,10 @@ impl StreamCtx {
         } else {
             tkproto::controller_type::DUALSHOCK4
         };
-        if let Err(e) = self.send_proto(1, &tkproto::encode_controller_connection(true, controller_type)) {
+        if let Err(e) = self.send_proto(
+            1,
+            &tkproto::encode_controller_connection(true, controller_type),
+        ) {
             self.disconnected_reason = Some(format!("failed to send CONTROLLERCONNECTION: {e}"));
             return;
         }
@@ -740,6 +817,7 @@ impl StreamCtx {
         }
 
         self.state = StreamState::Streaming;
+        self.phase_deadline = None;
         self.last_heartbeat = Instant::now();
         self.last_feedback_state = Instant::now();
         info!(target: "kairo::stream", "stream connected");
@@ -769,13 +847,16 @@ impl StreamCtx {
         };
         let mut json = spec.to_json()?;
         json.push('\0');
-        // Encrypt the JSON (including its trailing NUL) with RPCrypt counter 0
-        // and base64-encode the ciphertext. (chiaki encrypts a zero buffer and
-        // XORs the plaintext in, which is the same as encrypting the plaintext
-        // directly because CFB is a stream cipher.)
-        let mut enc = json.as_bytes().to_vec();
+        // Match chiaki-ng exactly: encrypt a zero buffer with RPCrypt counter 0
+        // and XOR the JSON plaintext into it. With CFB-128 this differs from
+        // encrypting the plaintext directly once the payload exceeds one block.
+        let mut enc = vec![0u8; json.len()];
         self.rpcrypt.encrypt_in_place(0, &mut enc);
-        let launch_spec_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &enc);
+        for (dst, src) in enc.iter_mut().zip(json.as_bytes()) {
+            *dst ^= *src;
+        }
+        let launch_spec_b64 =
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &enc);
 
         let (ecdh_pub_key, ecdh_sig) = self.ecdh.local_pub_key(&self.handshake_key);
         let big = tkproto::encode_big(
@@ -808,9 +889,11 @@ impl StreamCtx {
                 break;
             }
             if first {
+                debug!(target: "kairo::stream", "BIG fragment first len={limit}");
                 self.send_data(0, 1, &big[pos..pos + limit])?;
                 first = false;
             } else {
+                debug!(target: "kairo::stream", "BIG fragment cont len={limit}");
                 self.send_data_cont(0, 1, &big[pos..pos + limit])?;
             }
             pos += limit;
@@ -844,7 +927,13 @@ impl StreamCtx {
         // Decrypt the AV payload: keystream starts 16 bytes after key_pos.
         let range = packet.data_offset..packet.data_offset + packet.data_size;
         if let Some(gk) = self.gkcrypt_remote.as_mut() {
-            if gk.decrypt(packet.key_pos + GKCRYPT_BLOCK_SIZE as u64, &mut buf[range.clone()]).is_err() {
+            if gk
+                .decrypt(
+                    packet.key_pos + GKCRYPT_BLOCK_SIZE as u64,
+                    &mut buf[range.clone()],
+                )
+                .is_err()
+            {
                 return;
             }
         }
@@ -949,7 +1038,10 @@ impl StreamCtx {
                     debug!(target: "kairo::stream", "requesting IDR frame (retry: {retry})");
                     let _ = self.send_proto(2, &tkproto::encode_idr_request());
                 }
-                VideoEvent::ProfileSwitched { profile_index, header } => {
+                VideoEvent::ProfileSwitched {
+                    profile_index,
+                    header,
+                } => {
                     info!(target: "kairo::stream", "switched to video profile {profile_index} ({} byte header)", header.len());
                 }
                 _ => {}
@@ -991,10 +1083,12 @@ impl StreamCtx {
         let payload = self.history_buf.format();
         let event_count = self.history_buf.len() as u8;
         let seq_num = self.history_seq_num.wrapping_sub(1);
-        self.history_queue.push_back((seq_num, event_count, payload));
+        self.history_queue
+            .push_back((seq_num, event_count, payload));
         // Keep only the newest events for repetition in subsequent packets.
         if self.history_buf.len() > FEEDBACK_HISTORY_RESEND_EVENT_COUNT {
-            self.history_buf.truncate(FEEDBACK_HISTORY_RESEND_EVENT_COUNT);
+            self.history_buf
+                .truncate(FEEDBACK_HISTORY_RESEND_EVENT_COUNT);
         }
         self.history_dirty = false;
     }
@@ -1038,10 +1132,14 @@ impl StreamCtx {
         }
         // Feedback state: on change (if anything state-relevant changed) or
         // periodically every 200 ms.
-        let mut send_state = now.duration_since(self.last_feedback_state) >= FEEDBACK_STATE_INTERVAL;
+        let mut send_state =
+            now.duration_since(self.last_feedback_state) >= FEEDBACK_STATE_INTERVAL;
         if self.controller_changed {
             self.controller_changed = false;
-            if !self.controller_state.equals_for_feedback_state(&self.controller_state_prev) {
+            if !self
+                .controller_state
+                .equals_for_feedback_state(&self.controller_state_prev)
+            {
                 send_state = true;
             }
         }
@@ -1055,10 +1153,17 @@ impl StreamCtx {
         // at 20/50/100/200 ms to protect against UDP loss.
         if let Some((seq_num, event_count, payload)) = self.history_queue.pop_front() {
             self.send_feedback_history(seq_num, event_count, &payload);
-            self.history_last = Some(HistoryLast { seq_num, event_count, payload, sent_at: now, tail_resends: 0 });
+            self.history_last = Some(HistoryLast {
+                seq_num,
+                event_count,
+                payload,
+                sent_at: now,
+                tail_resends: 0,
+            });
         } else if let Some(last) = self.history_last.as_mut() {
             if last.tail_resends < FEEDBACK_HISTORY_TAIL_MS.len() {
-                let due = last.sent_at + Duration::from_millis(FEEDBACK_HISTORY_TAIL_MS[last.tail_resends]);
+                let due = last.sent_at
+                    + Duration::from_millis(FEEDBACK_HISTORY_TAIL_MS[last.tail_resends]);
                 if now >= due {
                     let (seq_num, event_count) = (last.seq_num, last.event_count);
                     let payload = last.payload.clone();

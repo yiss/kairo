@@ -5,11 +5,11 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
-use log::{info, warn};
 use kairo_core::{Error, Result, Target};
 use kairo_protocol::http;
 use kairo_protocol::regist::{self, RegistIdentity, RegisteredHost};
 use kairo_protocol::session::{self as session_proto, SessionOutcome};
+use log::{info, warn};
 
 use crate::session::session_request_once;
 
@@ -31,7 +31,10 @@ pub fn probe_session(host: &str, target: Target, regist_key: &[u8]) -> Result<Pr
     for _ in 0..3 {
         let resp = session_request_once(host, target, regist_key, Duration::from_secs(5))?;
         match session_proto::interpret_response(target, &resp) {
-            SessionOutcome::VersionMismatch { target: new_target, rp_version } => {
+            SessionOutcome::VersionMismatch {
+                target: new_target,
+                rp_version,
+            } => {
                 info!("console reports RP-Version {rp_version}; retrying as {new_target:?}");
                 target = new_target;
             }
@@ -89,7 +92,10 @@ fn register_with_timeout(
     let (resp, _) = http::parse_response(&buf[..header_len])?;
     if resp.code != 200 {
         if let Some(reason) = resp.header("RP-Application-Reason") {
-            let trimmed = reason.trim().trim_start_matches("0x").trim_start_matches("0X");
+            let trimmed = reason
+                .trim()
+                .trim_start_matches("0x")
+                .trim_start_matches("0X");
             let code = u32::from_str_radix(trimmed, 16).unwrap_or(0);
             warn!(target: "kairo::regist", "console rejected registration: {reason} ({})", session_proto::application_reason_string(code));
         }

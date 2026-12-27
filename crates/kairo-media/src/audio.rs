@@ -29,15 +29,27 @@ impl AudioDecoder {
             16000 => opus1::SampleRate::Hz16000,
             24000 => opus1::SampleRate::Hz24000,
             48000 => opus1::SampleRate::Hz48000,
-            _ => return Err(Error::NotSupported(format!("Opus sample rate {sample_rate}"))),
+            _ => {
+                return Err(Error::NotSupported(format!(
+                    "Opus sample rate {sample_rate}"
+                )));
+            }
         };
         let ch = match channels {
             1 => opus1::Channels::Mono,
             2 => opus1::Channels::Stereo,
-            _ => return Err(Error::NotSupported(format!("Opus channel count {channels}"))),
+            _ => {
+                return Err(Error::NotSupported(format!(
+                    "Opus channel count {channels}"
+                )));
+            }
         };
         let inner = opus1::OpusDecoder::new(rate, ch).map_err(|_| Error::Unknown)?;
-        Ok(Self { inner, channels: channels as u16, sample_rate })
+        Ok(Self {
+            inner,
+            channels: channels as u16,
+            sample_rate,
+        })
     }
 
     pub fn channels(&self) -> u16 {
@@ -61,7 +73,9 @@ impl AudioDecoder {
         if out.len() < max * self.channels as usize {
             return Err(Error::BufferTooSmall);
         }
-        self.inner.decode_i16(packet, max, out).map_err(|_| Error::InvalidData)
+        self.inner
+            .decode_i16(packet, max, out)
+            .map_err(|_| Error::InvalidData)
     }
 
     /// Decode a packet into a freshly allocated interleaved PCM buffer.
@@ -113,10 +127,15 @@ pub fn encode_test_tone(
     let ch = match channels {
         1 => opus1::Channels::Mono,
         2 => opus1::Channels::Stereo,
-        _ => return Err(Error::NotSupported(format!("Opus channel count {channels}"))),
+        _ => {
+            return Err(Error::NotSupported(format!(
+                "Opus channel count {channels}"
+            )));
+        }
     };
-    let mut encoder = opus1::OpusEncoder::new(opus1::SampleRate::Hz48000, ch, opus1::Application::Audio)
-        .map_err(|_| Error::Unknown)?;
+    let mut encoder =
+        opus1::OpusEncoder::new(opus1::SampleRate::Hz48000, ch, opus1::Application::Audio)
+            .map_err(|_| Error::Unknown)?;
     let mut out = Vec::with_capacity(frames);
     let mut buf = vec![0u8; 4000];
     let mut phase = 0.0f32;
@@ -135,7 +154,9 @@ pub fn encode_test_tone(
             }
         }
         phase += step * samples_per_frame as f32;
-        let n = encoder.encode_i16(&pcm, samples_per_frame, &mut buf).map_err(|_| Error::Unknown)?;
+        let n = encoder
+            .encode_i16(&pcm, samples_per_frame, &mut buf)
+            .map_err(|_| Error::Unknown)?;
         out.push(buf[..n].to_vec());
     }
     Ok(out)
@@ -150,7 +171,11 @@ mod tests {
         let packets = encode_test_tone(440.0, 3, 480, 2).expect("encode tone");
         assert_eq!(packets.len(), 3);
         for p in &packets {
-            assert!(!p.is_empty() && p.len() < 256, "unexpected Opus packet size {}", p.len());
+            assert!(
+                !p.is_empty() && p.len() < 256,
+                "unexpected Opus packet size {}",
+                p.len()
+            );
         }
         let mut dec = AudioDecoder::new(48000, 2).expect("decoder");
         assert_eq!(dec.channels(), 2);
@@ -193,6 +218,9 @@ mod tests {
         assert!(AudioDecoder::new(48000, 3).is_err());
         let mut dec = AudioDecoder::new(48000, 2).unwrap();
         let mut small = [0i16; 8];
-        assert_eq!(dec.decode(&[0u8; 4], &mut small), Err(Error::BufferTooSmall));
+        assert_eq!(
+            dec.decode(&[0u8; 4], &mut small),
+            Err(Error::BufferTooSmall)
+        );
     }
 }

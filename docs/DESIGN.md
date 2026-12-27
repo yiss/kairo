@@ -105,14 +105,15 @@ are still bundled for the performance HUD and small settings affordances.
   (click to paste from clipboard or type / Ctrl+V), Paste from Clipboard,
   inline error row, white "Create Token" pill and blue "Cancel" link.
 - **Streaming** (`stream-native.png`, `stream-settings.png`, `stream-4k120.png`):
-  black letterbox, video, compact glass HUD centred in the top black bar, and the iPad bottom
+  black letterbox, video (zero-copy GPU NV12 surface on macOS), compact glass HUD centred in the top black bar (fps, bitrate, output mode, decode time, and GPU backend/time when active), and the iPad bottom
   toolbar: settings cog on the left;
   Remote Play glyph, PlayStation badge and second Remote Play glyph centered;
   mute and X (disconnect) on the right. The top-right gamepad/gear open the
   controller help and the **centered Stream Settings modal** (Output segmented
-  control Native/1440p/4K 120Hz, upscale filter, iOS-style pill toggles for the
-  performance and touch-controller overlays, audio/controller status, shortcut
-  hints, white "Done" pill).
+  control Native/1440p/4K 120Hz, upscale filter, frame-generation mode
+  (Off/Blend/Motion), iOS-style pill toggles for the performance and
+  touch-controller overlays, audio/controller status, GPU/CPU presentation
+  stats, shortcut hints, white "Done" pill).
 - **Toggles** (`toggle_switch`): compact 52×24 pill track with a wide 30×20
   white pill knob inset 2 px (matching the reference switch proportions);
   on = iOS blue `#0A84FF`, off = medium gray `#636366`.
@@ -130,9 +131,10 @@ The iPad UI is touch-first, so the desktop build adds:
   select PS5/PS4, `Esc` goes back or closes modals (and disconnects while
   streaming), `F1` opens controller help.
 - **Stream shortcuts**: `1/2/3` select Native / 1440p / 4K 120Hz, `F` cycles
-  the upscale filter, `G` toggles the Stream Settings modal, `H` toggles the
-  HUD, `O` toggles the touch-controller overlay, `M` toggles mute, `Esc`
-  disconnects.
+  the upscale filter, `B` cycles frame generation (Off/Blend/Motion), `G`
+  toggles the Stream Settings modal, `H` toggles the HUD, `O` toggles the
+  touch-controller overlay, `M` toggles mute, `P` holds PS, `V` holds
+  Touchpad, `Esc` disconnects.
 - **Touch controller overlay** (touch devices; toggle in Stream Settings):
   uses the actual white outline SVG assets from Zacksly's **PS5 Button Icons
   and Controls** pack (CC BY 3.0, `crates/kairo-gpui/assets/overlay/`,
@@ -143,10 +145,10 @@ The iPad UI is touch-first, so the desktop build adds:
   per-direction active overlays; outlined circle face buttons (△ □ ○ ✕); and
   concentric double-ring analog sticks with a draggable inner knob. Controls
   are kept small and faint so they barely cover the video; pressed controls
-  light up iOS blue. PS / touchpad / create / options are omitted because they
-  already live in the bottom toolbar. Every control is press-and-hold /
-  draggable with touch or mouse and merged with keyboard and physical gamepad
-  input (`gilrs`).
+  light up iOS blue. Every control is press-and-hold / draggable with touch
+  or mouse and merged with keyboard and physical gamepad input (`gilrs`).
+  Touchpad/Create/Options are intentionally not drawn in the overlay;
+  keyboard shortcuts remain available.
 - **Responsive cards**: modals use `w(relative(0.92)).max_w(...)` so they fit
   smaller desktop windows instead of assuming tablet width.
 - **Hover/cursor feedback** on every clickable surface; subtle shortcut hints

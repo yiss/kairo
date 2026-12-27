@@ -4,21 +4,18 @@ use serde::{Deserialize, Serialize};
 ///
 /// Numeric values match the wire/version table used by the Remote Play
 /// ecosystem (and chiaki) so they can be persisted and compared directly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[repr(u32)]
 pub enum Target {
     Ps4Unknown = 0,
     Ps4_8 = 800,
     Ps4_9 = 900,
+    #[default]
     Ps4_10 = 1000,
     Ps5Unknown = 1_000_000,
     Ps5_1 = 1_000_100,
-}
-
-impl Default for Target {
-    fn default() -> Self {
-        Target::Ps4_10
-    }
 }
 
 impl Target {
@@ -74,7 +71,10 @@ impl Target {
     pub fn from_system_version(system_version: &str, is_ps5: bool) -> Target {
         // The console sends a plain integer such as "8050001"; mirror C's
         // atoi() by consuming the leading digits.
-        let digits: String = system_version.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = system_version
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         let version: u32 = digits.parse().unwrap_or(0);
         if version >= 8_050_001 && is_ps5 {
             Target::Ps5_1
@@ -98,7 +98,11 @@ impl Target {
 
     /// Default target used when a user just says "PS4" or "PS5".
     pub const fn default_for(is_ps5: bool) -> Target {
-        if is_ps5 { Target::Ps5_1 } else { Target::Ps4_10 }
+        if is_ps5 {
+            Target::Ps5_1
+        } else {
+            Target::Ps4_10
+        }
     }
 }
 
@@ -117,8 +121,14 @@ mod tests {
     #[test]
     fn discovery_version_translation() {
         assert_eq!(Target::from_system_version("8050001", true), Target::Ps5_1);
-        assert_eq!(Target::from_system_version("8050000", true), Target::Ps5Unknown);
-        assert_eq!(Target::from_system_version("8000000", false), Target::Ps4_10);
+        assert_eq!(
+            Target::from_system_version("8050000", true),
+            Target::Ps5Unknown
+        );
+        assert_eq!(
+            Target::from_system_version("8000000", false),
+            Target::Ps4_10
+        );
         assert_eq!(Target::from_system_version("7500000", false), Target::Ps4_9);
         assert_eq!(Target::from_system_version("6000000", false), Target::Ps4_8);
         assert_eq!(Target::from_system_version("", false), Target::Ps4Unknown);

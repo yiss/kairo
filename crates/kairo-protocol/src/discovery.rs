@@ -139,7 +139,10 @@ impl DiscoveryHost {
 /// Parse a `SRCH` response from a console.
 pub fn parse_response(addr: Option<SocketAddr>, buf: &[u8]) -> Result<DiscoveryHost> {
     let (resp, _) = http::parse_response(buf)?;
-    let mut host = DiscoveryHost { addr, ..Default::default() };
+    let mut host = DiscoveryHost {
+        addr,
+        ..Default::default()
+    };
     host.state = Some(match resp.code {
         200 => HostState::Ready,
         620 => HostState::Standby,
@@ -171,7 +174,11 @@ pub fn parse_response(addr: Option<SocketAddr>, buf: &[u8]) -> Result<DiscoveryH
 /// address lets a locally running mock console be discovered in tests and
 /// during development.
 pub fn broadcast_targets(ps5: bool) -> Vec<SocketAddr> {
-    let port = if ps5 { DISCOVERY_PORT_PS5 } else { DISCOVERY_PORT_PS4 };
+    let port = if ps5 {
+        DISCOVERY_PORT_PS5
+    } else {
+        DISCOVERY_PORT_PS4
+    };
     vec![
         SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port),
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
@@ -212,7 +219,11 @@ pub fn send_search(sock: &UdpSocket, ps5: bool) -> Result<()> {
             Err(e) => last_err = Some(e),
         }
     }
-    if sent { Ok(()) } else { Err(last_err.unwrap_or(Error::Network)) }
+    if sent {
+        Ok(())
+    } else {
+        Err(last_err.unwrap_or(Error::Network))
+    }
 }
 
 /// Send a `WAKEUP` packet to `addr` (port is forced to the discovery port for
@@ -225,7 +236,11 @@ pub fn send_wakeup(
 ) -> Result<()> {
     let mut addr = addr;
     if addr.port() == 0 || addr.port() == crate::session::SESSION_PORT {
-        addr.set_port(if ps5 { DISCOVERY_PORT_PS5 } else { DISCOVERY_PORT_PS4 });
+        addr.set_port(if ps5 {
+            DISCOVERY_PORT_PS5
+        } else {
+            DISCOVERY_PORT_PS4
+        });
     }
     send_to(sock, &DiscoveryPacket::wakeup(ps5, user_credential), addr)
 }
@@ -269,7 +284,11 @@ pub fn discover_with<F: FnMut(DiscoveryHost)>(
 
 /// Wake up a console at `host` (IP or hostname).
 pub fn wakeup(host: &str, ps5: bool, user_credential: u64) -> Result<()> {
-    let port = if ps5 { DISCOVERY_PORT_PS5 } else { DISCOVERY_PORT_PS4 };
+    let port = if ps5 {
+        DISCOVERY_PORT_PS5
+    } else {
+        DISCOVERY_PORT_PS4
+    };
     let sock = UdpSocket::bind(("0.0.0.0", 0))?;
     sock.set_broadcast(true)?;
     let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
@@ -291,7 +310,10 @@ mod tests {
             b"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00020020\n\0"
         );
         let p = DiscoveryPacket::search(true);
-        assert!(p.serialize().starts_with(b"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n"));
+        assert!(
+            p.serialize()
+                .starts_with(b"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n")
+        );
     }
 
     #[test]

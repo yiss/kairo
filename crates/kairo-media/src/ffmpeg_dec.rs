@@ -8,11 +8,11 @@
 
 use std::os::raw::c_void;
 
-use ffmpeg_next as ffmpeg;
-use ffmpeg::codec::{self, decoder::Video as VideoDecoderCtx, Id};
+use ffmpeg::codec::{self, Id, decoder::Video as VideoDecoderCtx};
 use ffmpeg::format::Pixel;
 use ffmpeg::software::scaling::{Context as SwsContext, Flags};
 use ffmpeg::util::frame::Video as FfmpegFrame;
+use ffmpeg_next as ffmpeg;
 use kairo_core::{Codec, Error, Result};
 
 use crate::{VideoDecoder, VideoFrame};
@@ -39,15 +39,26 @@ impl FfmpegDecoder {
             Codec::H264 => Id::H264,
             Codec::H265 | Codec::H265Hdr => Id::HEVC,
         };
-        let codec_desc = codec::decoder::find(id).ok_or_else(|| Error::NotSupported(format!("FFmpeg decoder for {codec:?}")))?;
+        let codec_desc = codec::decoder::find(id)
+            .ok_or_else(|| Error::NotSupported(format!("FFmpeg decoder for {codec:?}")))?;
         let mut ctx = codec::context::Context::new_with_codec(codec_desc);
         let hw_name = unsafe { configure_hwaccel(&mut ctx)? };
-        let decoder = ctx.decoder().open_as(codec_desc).map_err(|e| {
-            log::warn!(target: "kairo::video", "FFmpeg open_as failed: {e}");
-            Error::Unknown
-        })?.video().map_err(|_| Error::Unknown)?;
+        let decoder = ctx
+            .decoder()
+            .open_as(codec_desc)
+            .map_err(|e| {
+                log::warn!(target: "kairo::video", "FFmpeg open_as failed: {e}");
+                Error::Unknown
+            })?
+            .video()
+            .map_err(|_| Error::Unknown)?;
         log::info!(target: "kairo::video", "FFmpeg decoder ready for {codec:?} ({hw_name})");
-        Ok(Self { codec, decoder, scaler: None, hw_name })
+        Ok(Self {
+            codec,
+            decoder,
+            scaler: None,
+            hw_name,
+        })
     }
 
     /// Human-readable description of the active acceleration mode.
@@ -60,7 +71,9 @@ impl FfmpegDecoder {
         let cpu_frame;
         let frame = if is_hw_format(frame.format()) {
             let mut sw = FfmpegFrame::empty();
-            let r = unsafe { ffmpeg::ffi::av_hwframe_transfer_data(sw.as_mut_ptr(), frame.as_ptr(), 0) };
+            let r = unsafe {
+                ffmpeg::ffi::av_hwframe_transfer_data(sw.as_mut_ptr(), frame.as_ptr(), 0)
+            };
             if r < 0 {
                 log::warn!(target: "kairo::video", "av_hwframe_transfer_data failed: {r}");
                 return Err(Error::Unknown);
@@ -80,7 +93,8 @@ impl FfmpegDecoder {
             None => true,
         };
         if needs_new {
-            let scaler = SwsContext::get(fmt, w, h, Pixel::RGBA, w, h, Flags::BILINEAR).map_err(|_| Error::Unknown)?;
+            let scaler = SwsContext::get(fmt, w, h, Pixel::RGBA, w, h, Flags::BILINEAR)
+                .map_err(|_| Error::Unknown)?;
             self.scaler = Some((fmt, w, h, SendScaler(scaler)));
         }
         let (_, _, _, scaler) = self.scaler.as_mut().unwrap();
@@ -100,7 +114,11 @@ impl FfmpegDecoder {
             }
             out.extend_from_slice(&src[start..start + row_bytes]);
         }
-        Ok(VideoFrame { width: w, height: h, rgba: out })
+        Ok(VideoFrame {
+            width: w,
+            height: h,
+            rgba: out,
+        })
     }
 }
 
@@ -151,7 +169,12 @@ impl VideoDecoder for FfmpegDecoder {
 fn is_hw_format(pix: Pixel) -> bool {
     matches!(
         pix,
-        Pixel::VAAPI | Pixel::CUDA | Pixel::VDPAU | Pixel::D3D11 | Pixel::VIDEOTOOLBOX | Pixel::DXVA2_VLD
+        Pixel::VAAPI
+            | Pixel::CUDA
+            | Pixel::VDPAU
+            | Pixel::D3D11
+            | Pixel::VIDEOTOOLBOX
+            | Pixel::DXVA2_VLD
     )
 }
 
@@ -195,13 +218,24 @@ unsafe extern "C" fn get_format_cb(
 unsafe fn configure_hwaccel(ctx: &mut codec::context::Context) -> Result<&'static str> {
     use ffmpeg::ffi::AVHWDeviceType as T;
     use ffmpeg::ffi::*;
-    if std::env::var("KAIRO_FFMPEG_HW").map(|v| v == "0").unwrap_or(false) {
+    if std::env::var("KAIRO_FFMPEG_HW")
+        .map(|v| v == "0")
+        .unwrap_or(false)
+    {
         return Ok("software (disabled)");
     }
     #[cfg(target_os = "linux")]
-    let candidates: &[T] = &[T::AV_HWDEVICE_TYPE_VAAPI, T::AV_HWDEVICE_TYPE_CUDA, T::AV_HWDEVICE_TYPE_VDPAU];
+    let candidates: &[T] = &[
+        T::AV_HWDEVICE_TYPE_VAAPI,
+        T::AV_HWDEVICE_TYPE_CUDA,
+        T::AV_HWDEVICE_TYPE_VDPAU,
+    ];
     #[cfg(target_os = "windows")]
-    let candidates: &[T] = &[T::AV_HWDEVICE_TYPE_D3D11VA, T::AV_HWDEVICE_TYPE_DXVA2, T::AV_HWDEVICE_TYPE_CUDA];
+    let candidates: &[T] = &[
+        T::AV_HWDEVICE_TYPE_D3D11VA,
+        T::AV_HWDEVICE_TYPE_DXVA2,
+        T::AV_HWDEVICE_TYPE_CUDA,
+    ];
     #[cfg(target_os = "macos")]
     let candidates: &[T] = &[T::AV_HWDEVICE_TYPE_VIDEOTOOLBOX];
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
@@ -209,7 +243,9 @@ unsafe fn configure_hwaccel(ctx: &mut codec::context::Context) -> Result<&'stati
 
     for &ty in candidates {
         let mut device: *mut AVBufferRef = std::ptr::null_mut();
-        let r = unsafe { av_hwdevice_ctx_create(&mut device, ty, std::ptr::null(), std::ptr::null_mut(), 0) };
+        let r = unsafe {
+            av_hwdevice_ctx_create(&mut device, ty, std::ptr::null(), std::ptr::null_mut(), 0)
+        };
         if r < 0 || device.is_null() {
             continue;
         }
@@ -273,16 +309,24 @@ mod tests {
         assert_eq!(frame.rgba.len(), 64 * 48 * 4);
         // The checkerboard must produce both bright and dark pixels.
         let peak = frame.rgba.chunks_exact(4).map(|p| p[0]).max().unwrap_or(0);
-        let low = frame.rgba.chunks_exact(4).map(|p| p[0]).min().unwrap_or(255);
-        assert!(peak > low + 40, "decoded frame should have contrast ({low}..{peak})");
+        let low = frame
+            .rgba
+            .chunks_exact(4)
+            .map(|p| p[0])
+            .min()
+            .unwrap_or(255);
+        assert!(
+            peak > low + 40,
+            "decoded frame should have contrast ({low}..{peak})"
+        );
     }
 
     /// Encode a small frame as HEVC with libx265 (if FFmpeg was built with
     /// it) and decode it through [`FfmpegDecoder`].
     #[test]
     fn decodes_h265_access_unit() {
-        use ffmpeg::format::Pixel as P;
         use ffmpeg::Rational;
+        use ffmpeg::format::Pixel as P;
         let Some(codec) = ffmpeg::encoder::find_by_name("libx265") else {
             eprintln!("skipping H.265 decode test: FFmpeg has no libx265 encoder");
             return;
@@ -300,7 +344,8 @@ mod tests {
         let mut frame = FfmpegFrame::new(P::YUV420P, w, h);
         for y in 0..h as usize {
             for x in 0..w as usize {
-                frame.data_mut(0)[y * w as usize + x] = if (x / 8 + y / 8) % 2 == 0 { 210 } else { 50 };
+                frame.data_mut(0)[y * w as usize + x] =
+                    if (x / 8 + y / 8) % 2 == 0 { 210 } else { 50 };
             }
         }
         for p in 1..3 {
@@ -310,17 +355,24 @@ mod tests {
         }
         enc.send_frame(&frame).expect("send frame");
         let mut packet = ffmpeg::Packet::empty();
-        enc.receive_packet(&mut packet).expect("receive HEVC packet");
+        enc.receive_packet(&mut packet)
+            .expect("receive HEVC packet");
         // libx265 output is Annex-B (starts with 00 00 00 01).
         let annexb = packet.data().unwrap_or(&[]).to_vec();
         if annexb.starts_with(&[0, 0, 0, 1]) || annexb.starts_with(&[0, 0, 1]) {
             let mut dec = FfmpegDecoder::new(Codec::H265).expect("hevc decoder");
-            let out = dec.decode(&annexb).expect("decode HEVC").expect("HEVC frame");
+            let out = dec
+                .decode(&annexb)
+                .expect("decode HEVC")
+                .expect("HEVC frame");
             assert_eq!(out.width, w);
             assert_eq!(out.height, h);
             let peak = out.rgba.chunks_exact(4).map(|p| p[0]).max().unwrap_or(0);
             let low = out.rgba.chunks_exact(4).map(|p| p[0]).min().unwrap_or(255);
-            assert!(peak > low + 40, "decoded HEVC frame should have contrast ({low}..{peak})");
+            assert!(
+                peak > low + 40,
+                "decoded HEVC frame should have contrast ({low}..{peak})"
+            );
         }
     }
 }

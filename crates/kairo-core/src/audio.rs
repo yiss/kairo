@@ -15,7 +15,13 @@ pub struct AudioHeader {
 
 impl AudioHeader {
     pub const fn new(channels: u8, bits: u8, rate: u32, frame_size: u32) -> Self {
-        Self { channels, bits, rate, frame_size, unknown: 1 }
+        Self {
+            channels,
+            bits,
+            rate,
+            frame_size,
+            unknown: 1,
+        }
     }
 
     /// Parse the 14-byte on-wire representation.

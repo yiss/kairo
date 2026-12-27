@@ -61,16 +61,15 @@ pub fn request_path(target: Target) -> &'static str {
     }
 }
 
-/// Generate a random client device id with the `RemotePlay`-style prefix and
-/// `00` suffix used by chiaki.
+/// Generate a random client device id with the same 10-byte prefix and 6-byte
+/// zero suffix that chiaki/the official client use.
 pub fn generate_did() -> Result<[u8; RP_DID_SIZE]> {
     let mut did = [0u8; RP_DID_SIZE];
-    let prefix = b"RemotePlay";
-    did[..prefix.len()].copy_from_slice(prefix);
-    let random_len = RP_DID_SIZE - prefix.len() - 2;
+    let prefix: [u8; 10] = [0x00, 0x18, 0x00, 0x00, 0x00, 0x07, 0x00, 0x40, 0x00, 0x80];
+    did[..prefix.len()].copy_from_slice(&prefix);
+    let random_len = RP_DID_SIZE - prefix.len() - 6;
     kairo_crypto::random_bytes(&mut did[prefix.len()..prefix.len() + random_len])?;
-    // Remaining bytes (including the last two) stay zero, matching chiaki's
-    // did_suffix = { 0, 0 }.
+    // Last 6 bytes stay zero (chiaki's did_suffix).
     Ok(did)
 }
 
@@ -121,7 +120,10 @@ pub fn build_handshake_request(
         };
         let streaming_type_enc = rpcrypt.encrypt(counter, &streaming_type.to_le_bytes())?;
         counter += 1;
-        extra.push_str(&format!("RP-StreamingType: {}\r\n", b64(&streaming_type_enc)));
+        extra.push_str(&format!(
+            "RP-StreamingType: {}\r\n",
+            b64(&streaming_type_enc)
+        ));
     }
 
     let request = format!(
@@ -133,16 +135,28 @@ pub fn build_handshake_request(
         rp_version,
         b64(&did_enc),
         b64(&ostype_enc),
-        if target.is_ps5() { "RP-PadProcNo: 3\r\n" } else { "" },
+        if target.is_ps5() {
+            "RP-PadProcNo: 3\r\n"
+        } else {
+            ""
+        },
         extra,
     ) + "\r\n";
-    Ok(HandshakeRequest { request, next_local_counter: counter })
+    Ok(HandshakeRequest {
+        request,
+        next_local_counter: counter,
+    })
 }
 
 /// Encode one CTRL message. `counter` is the local crypt counter to use for
 /// the payload; the counter is not incremented here (empty payloads are sent
 /// unencrypted and do not consume a counter).
-pub fn encode_message(rpcrypt: &Rpcrypt, counter: u64, msg_type: u16, payload: &[u8]) -> Result<Vec<u8>> {
+pub fn encode_message(
+    rpcrypt: &Rpcrypt,
+    counter: u64,
+    msg_type: u16,
+    payload: &[u8],
+) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(8 + payload.len());
     out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
     out.extend_from_slice(&msg_type.to_be_bytes());
@@ -201,7 +215,11 @@ pub fn fallback_session_id() -> String {
         .unwrap_or(0);
     let mut random = [0u8; 48];
     let _ = kairo_crypto::random_bytes(&mut random);
-    format!("{}{}", secs, base64::engine::general_purpose::STANDARD.encode(random))
+    format!(
+        "{}{}",
+        secs,
+        base64::engine::general_purpose::STANDARD.encode(random)
+    )
 }
 
 /// The "login state" carried by a LOGIN message.
@@ -244,7 +262,9 @@ pub fn classify_message(msg_type: u16, payload: Vec<u8>) -> CtrlMessage {
         msg_type::SESSION_ID => CtrlMessage::SessionId(payload),
         msg_type::HEARTBEAT_REQ => CtrlMessage::HeartbeatReq,
         msg_type::LOGIN_PIN_REQ => CtrlMessage::LoginPinReq,
-        msg_type::LOGIN => CtrlMessage::Login(LoginState::from_byte(payload.first().copied().unwrap_or(0xff))),
+        msg_type::LOGIN => CtrlMessage::Login(LoginState::from_byte(
+            payload.first().copied().unwrap_or(0xff),
+        )),
         msg_type::DISPLAYA => CtrlMessage::DisplayA(payload),
         msg_type::DISPLAYB => CtrlMessage::DisplayB(payload),
         msg_type::SWITCH_TO_STREAM_CONNECTION => CtrlMessage::SwitchToStreamConnection,
@@ -268,7 +288,10 @@ impl Outgoing {
     }
 
     pub fn empty(msg_type: u16) -> Self {
-        Self { msg_type, payload: Vec::new() }
+        Self {
+            msg_type,
+            payload: Vec::new(),
+        }
     }
 }
 
@@ -276,16 +299,25 @@ impl Outgoing {
 pub fn enable_features(enable_dualsense: bool, enable_keyboard: bool) -> Vec<Outgoing> {
     let mut out = Vec::new();
     if enable_dualsense {
-        out.push(Outgoing::new(msg_type::ENABLE_DUALSENSE_FEATURES, vec![0x00, 0x40, 0x00]));
+        out.push(Outgoing::new(
+            msg_type::ENABLE_DUALSENSE_FEATURES,
+            vec![0x00, 0x40, 0x00],
+        ));
         out.push(Outgoing::new(
             0x11,
-            vec![0xa0, 0xab, 0x51, 0xbd, 0xd1, 0x7e, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00],
+            vec![
+                0xa0, 0xab, 0x51, 0xbd, 0xd1, 0x7e, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+                0x00, 0x00,
+            ],
         ));
     }
     if enable_keyboard {
         out.push(Outgoing::new(
             msg_type::KEYBOARD_ENABLE,
-            vec![0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x05, 0xae, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            vec![
+                0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x05, 0xae, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00,
+            ],
         ));
         out.push(Outgoing::new(msg_type::KEYBOARD_ENABLE_TOGGLE, vec![1]));
     }
@@ -310,7 +342,10 @@ pub fn go_home() -> Outgoing {
 
 /// Toggle microphone mute state.
 pub fn toggle_microphone(muted: bool) -> Outgoing {
-    Outgoing::new(msg_type::MIC_TOGGLE, vec![0, 1, if muted { 0 } else { 1 }, 89])
+    Outgoing::new(
+        msg_type::MIC_TOGGLE,
+        vec![0, 1, if muted { 0 } else { 1 }, 89],
+    )
 }
 
 /// Connect the microphone.
@@ -335,9 +370,21 @@ mod tests {
         let key = [0xab; 16];
         let did = [0xcd; 32];
         let profile = VideoProfile::default();
-        let req = build_handshake_request(Target::Ps4_10, "192.168.1.5", 9295, &rp, &key, &did, &profile).unwrap();
+        let req = build_handshake_request(
+            Target::Ps4_10,
+            "192.168.1.5",
+            9295,
+            &rp,
+            &key,
+            &did,
+            &profile,
+        )
+        .unwrap();
         assert_eq!(req.next_local_counter, 4); // auth, did, ostype, bitrate
-        assert!(req.request.starts_with("GET /sie/ps4/rp/sess/ctrl HTTP/1.1\r\nHost: 192.168.1.5:9295\r\n"));
+        assert!(
+            req.request
+                .starts_with("GET /sie/ps4/rp/sess/ctrl HTTP/1.1\r\nHost: 192.168.1.5:9295\r\n")
+        );
         assert!(req.request.contains("RP-ControllerType: 3\r\n"));
         assert!(req.request.contains("RP-ClientType: 11\r\n"));
         assert!(req.request.contains("RP-ConPath: 1\r\n"));
@@ -347,31 +394,70 @@ mod tests {
         assert!(req.request.ends_with("\r\n\r\n"));
 
         // RP-Auth decrypts (counter 0) back to the regist key.
-        let auth = req.request.lines().find_map(|l| l.strip_prefix("RP-Auth: ")).unwrap();
-        let enc = base64::engine::general_purpose::STANDARD.decode(auth).unwrap();
+        let auth = req
+            .request
+            .lines()
+            .find_map(|l| l.strip_prefix("RP-Auth: "))
+            .unwrap();
+        let enc = base64::engine::general_purpose::STANDARD
+            .decode(auth)
+            .unwrap();
         assert_eq!(rp.decrypt(0, &enc).unwrap(), key);
 
         // RP-OSType decrypts (counter 2) to "Win10.0.0\0".
-        let ostype = req.request.lines().find_map(|l| l.strip_prefix("RP-OSType: ")).unwrap();
-        let enc = base64::engine::general_purpose::STANDARD.decode(ostype).unwrap();
+        let ostype = req
+            .request
+            .lines()
+            .find_map(|l| l.strip_prefix("RP-OSType: "))
+            .unwrap();
+        let enc = base64::engine::general_purpose::STANDARD
+            .decode(ostype)
+            .unwrap();
         assert_eq!(rp.decrypt(2, &enc).unwrap(), b"Win10.0.0\0");
 
         // Bitrate (counter 3) decrypts to four zero bytes.
-        let br = req.request.lines().find_map(|l| l.strip_prefix("RP-StartBitrate: ")).unwrap();
-        let enc = base64::engine::general_purpose::STANDARD.decode(br).unwrap();
+        let br = req
+            .request
+            .lines()
+            .find_map(|l| l.strip_prefix("RP-StartBitrate: "))
+            .unwrap();
+        let enc = base64::engine::general_purpose::STANDARD
+            .decode(br)
+            .unwrap();
         assert_eq!(rp.decrypt(3, &enc).unwrap(), vec![0u8; 4]);
     }
 
     #[test]
     fn ps5_handshake_has_padproc_and_streaming_type() {
         let rp = Rpcrypt::init_auth(Target::Ps5_1, &[1u8; 16], &[2u8; 16]).unwrap();
-        let profile = VideoProfile { codec: Codec::H265, ..VideoProfile::default() };
-        let req = build_handshake_request(Target::Ps5_1, "10.0.0.2", 9295, &rp, &[0u8; 16], &[0u8; 32], &profile).unwrap();
+        let profile = VideoProfile {
+            codec: Codec::H265,
+            ..VideoProfile::default()
+        };
+        let req = build_handshake_request(
+            Target::Ps5_1,
+            "10.0.0.2",
+            9295,
+            &rp,
+            &[0u8; 16],
+            &[0u8; 32],
+            &profile,
+        )
+        .unwrap();
         assert_eq!(req.next_local_counter, 5);
-        assert!(req.request.starts_with("GET /sie/ps5/rp/sess/ctrl HTTP/1.1\r\n"));
+        assert!(
+            req.request
+                .starts_with("GET /sie/ps5/rp/sess/ctrl HTTP/1.1\r\n")
+        );
         assert!(req.request.contains("RP-PadProcNo: 3\r\n"));
-        let st = req.request.lines().find_map(|l| l.strip_prefix("RP-StreamingType: ")).unwrap();
-        let enc = base64::engine::general_purpose::STANDARD.decode(st).unwrap();
+        let st = req
+            .request
+            .lines()
+            .find_map(|l| l.strip_prefix("RP-StreamingType: "))
+            .unwrap();
+        let enc = base64::engine::general_purpose::STANDARD
+            .decode(st)
+            .unwrap();
         assert_eq!(rp.decrypt(4, &enc).unwrap(), 2u32.to_le_bytes());
     }
 
@@ -433,7 +519,13 @@ mod tests {
         assert_eq!(msgs[4].payload, vec![0, 1, 1, 89]);
         assert_eq!(enable_features(false, false).len(), 3);
         assert_eq!(login_pin_reply("12345678").payload, b"12345678");
-        assert_eq!(classify_message(msg_type::LOGIN, vec![1]), CtrlMessage::Login(LoginState::PinIncorrect));
-        assert_eq!(classify_message(msg_type::LOGIN, vec![0]), CtrlMessage::Login(LoginState::Success));
+        assert_eq!(
+            classify_message(msg_type::LOGIN, vec![1]),
+            CtrlMessage::Login(LoginState::PinIncorrect)
+        );
+        assert_eq!(
+            classify_message(msg_type::LOGIN, vec![0]),
+            CtrlMessage::Login(LoginState::Success)
+        );
     }
 }

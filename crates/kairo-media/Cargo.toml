@@ -23,3 +23,52 @@ opus1 = { workspace = true }
 cpal = { workspace = true }
 log = { workspace = true }
 ffmpeg-next = { workspace = true, optional = true }
+
+# macOS Metal GPU pipeline: zero-copy NV12 CVPixelBuffer output for GPUI's
+# `surface` element, plus GPU upscaling and frame generation shaders.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", features = ["std"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "CFData",
+    "CFDictionary",
+    "CFString",
+    "CFNumber",
+    "CFBase",
+    "CFCGTypes",
+] }
+objc2-core-video = { version = "=0.3.2", default-features = false, features = [
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVPixelBufferPool",
+    "CVMetalTexture",
+    "CVMetalTextureCache",
+    "CVReturn",
+    "objc2",
+    "objc2-metal",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSString",
+    "NSError",
+    "NSObject",
+] }
+objc2-metal = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "MTLAllocation",
+    "MTLBuffer",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLCommandQueue",
+    "MTLComputeCommandEncoder",
+    "MTLComputePipeline",
+    "MTLDevice",
+    "MTLLibrary",
+    "MTLPixelFormat",
+    "MTLResource",
+    "MTLTexture",
+    "MTLTypes",
+] }

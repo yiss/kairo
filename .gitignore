@@ -1,9 +1,20 @@
+# Build artifacts
 target/
 **/*.rs.bk
+
+# Local credentials, environment and capture artifacts
+psn.json
+kairo.json
+kairo.toml
+.env
+.env.*
 *.h264
 *.opus
 *.pcap
+*.pcapng
+*.wav
+*.mov
+*.log
+
+# OS/editor noise
 .DS_Store
-/kairo.toml
-/psn.json
-/kairo.json

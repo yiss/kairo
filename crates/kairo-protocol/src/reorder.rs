@@ -24,7 +24,12 @@ impl<T> ReorderQueue<T> {
     /// The capacity is `2^size_exp` entries.
     pub fn new(size_exp: u32, seq_start: u16) -> Self {
         let size = 1usize << size_exp;
-        Self { size_exp, begin: seq_start, count: 0, slots: (0..size).map(|_| None).collect() }
+        Self {
+            size_exp,
+            begin: seq_start,
+            count: 0,
+            slots: (0..size).map(|_| None).collect(),
+        }
     }
 
     #[inline]
@@ -89,9 +94,7 @@ impl<T> ReorderQueue<T> {
             // Make room: evict from the beginning until the new packet fits
             // into the window [begin, begin + capacity).
             let mut evicted = false;
-            while self.count > 0
-                && (seq_num.wrapping_sub(self.begin) as usize) >= self.capacity()
-            {
+            while self.count > 0 && (seq_num.wrapping_sub(self.begin) as usize) >= self.capacity() {
                 let idx = self.begin as usize & self.mask();
                 if let Some(v) = self.slots[idx].take() {
                     dropped.push((self.begin, v));

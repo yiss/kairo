@@ -21,10 +21,16 @@ pub mod audio;
 pub mod audio_out;
 #[cfg(feature = "ffmpeg")]
 pub mod ffmpeg_dec;
+pub mod framegen;
+#[cfg(target_os = "macos")]
+pub mod metal;
 pub mod upscale;
 
-pub use upscale::{OutputMode, OutputResolution, ScaleFilter, Upscaler};
+pub use framegen::{FrameGenMode, FrameGenerator};
 use kairo_core::Error;
+#[cfg(target_os = "macos")]
+pub use metal::{MetalFrame, MetalVideoProcessor};
+pub use upscale::{OutputMode, OutputResolution, ScaleFilter, Upscaler};
 
 /// A decoded video frame in packed RGBA8 format.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +89,10 @@ impl OpenH264Decoder {
     /// is used.
     pub fn new() -> Result<Self, Error> {
         let decoder = openh264::decoder::Decoder::new().map_err(|_| Error::Crypto)?;
-        Ok(Self { decoder, frame_count: 0 })
+        Ok(Self {
+            decoder,
+            frame_count: 0,
+        })
     }
 
     /// Number of frames produced since creation.
@@ -108,12 +117,19 @@ impl VideoDecoder for OpenH264Decoder {
         let mut rgba = vec![0u8; w * h * 4];
         decoded.write_rgba8(&mut rgba);
         self.frame_count += 1;
-        Ok(Some(VideoFrame { width: w as u32, height: h as u32, rgba }))
+        Ok(Some(VideoFrame {
+            width: w as u32,
+            height: h as u32,
+            rgba,
+        }))
     }
 
     fn flush(&mut self) -> Result<Vec<VideoFrame>, Error> {
         use openh264::formats::YUVSource;
-        let frames = self.decoder.flush_remaining().map_err(|_| Error::InvalidData)?;
+        let frames = self
+            .decoder
+            .flush_remaining()
+            .map_err(|_| Error::InvalidData)?;
         let mut out = Vec::with_capacity(frames.len());
         for yuv in frames {
             let (w, h) = yuv.dimensions();
@@ -122,7 +138,11 @@ impl VideoDecoder for OpenH264Decoder {
             }
             let mut rgba = vec![0u8; w * h * 4];
             yuv.write_rgba8(&mut rgba);
-            out.push(VideoFrame { width: w as u32, height: h as u32, rgba });
+            out.push(VideoFrame {
+                width: w as u32,
+                height: h as u32,
+                rgba,
+            });
         }
         Ok(out)
     }
@@ -143,7 +163,7 @@ impl VideoDecoder for OpenH264Decoder {
 pub fn default_decoder(codec: kairo_core::Codec) -> Result<Box<dyn VideoDecoder>, Error> {
     #[cfg(feature = "ffmpeg")]
     {
-        return ffmpeg_dec::FfmpegDecoder::new(codec).map(|d| Box::new(d) as Box<dyn VideoDecoder>);
+        ffmpeg_dec::FfmpegDecoder::new(codec).map(|d| Box::new(d) as Box<dyn VideoDecoder>)
     }
     #[cfg(not(feature = "ffmpeg"))]
     {
@@ -159,7 +179,9 @@ pub fn default_decoder(codec: kairo_core::Codec) -> Result<Box<dyn VideoDecoder>
         #[cfg(not(feature = "openh264"))]
         {
             let _ = codec;
-            Err(Error::NotSupported("no video decoder backend enabled".into()))
+            Err(Error::NotSupported(
+                "no video decoder backend enabled".into(),
+            ))
         }
     }
 }

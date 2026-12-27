@@ -46,7 +46,10 @@ pub fn request_path(target: Target) -> &'static str {
 /// Hex-encode the registration key the way the console expects: up to the
 /// first NUL byte (matching chiaki's `strlen`-style trimming).
 pub fn regist_key_hex(regist_key: &[u8]) -> String {
-    let len = regist_key.iter().position(|&b| b == 0).unwrap_or(regist_key.len());
+    let len = regist_key
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(regist_key.len());
     kairo_crypto::hex_encode(&regist_key[..len])
 }
 
@@ -54,7 +57,12 @@ pub fn regist_key_hex(regist_key: &[u8]) -> String {
 ///
 /// `hostname` is the console's IP/hostname and is used both in the `Host`
 /// header and (by the caller) as the TCP destination.
-pub fn build_request(target: Target, hostname: &str, port: u16, regist_key: &[u8]) -> Result<String> {
+pub fn build_request(
+    target: Target,
+    hostname: &str,
+    port: u16,
+    regist_key: &[u8],
+) -> Result<String> {
     let rp_version = target.rp_version().ok_or(Error::InvalidData)?;
     let key_hex = regist_key_hex(regist_key);
     Ok(format!(
@@ -96,7 +104,10 @@ pub fn parse_response(resp: &HttpResponse) -> Result<SessionResponse> {
             out.rp_version = Some(value.clone());
         } else if key == "RP-Application-Reason" {
             let trimmed = value.trim();
-            let trimmed = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")).unwrap_or(trimmed);
+            let trimmed = trimmed
+                .strip_prefix("0x")
+                .or_else(|| trimmed.strip_prefix("0X"))
+                .unwrap_or(trimmed);
             out.error_code = u32::from_str_radix(trimmed, 16).unwrap_or(0);
         }
     }
@@ -122,7 +133,9 @@ pub enum SessionOutcome {
 /// ours is a version mismatch, not a hard failure.
 pub fn interpret_response(requested: Target, resp: &SessionResponse) -> SessionOutcome {
     if resp.success {
-        return SessionOutcome::Accepted { nonce: resp.nonce.unwrap_or([0u8; 16]) };
+        return SessionOutcome::Accepted {
+            nonce: resp.nonce.unwrap_or([0u8; 16]),
+        };
     }
     if (resp.error_code == RP_APPLICATION_REASON_RP_VERSION
         || resp.error_code == RP_APPLICATION_REASON_UNKNOWN)
@@ -136,7 +149,10 @@ pub fn interpret_response(requested: Target, resp: &SessionResponse) -> SessionO
             target = Target::Ps4_9;
         }
         if !target.is_unknown() {
-            return SessionOutcome::VersionMismatch { target, rp_version: reported.clone() };
+            return SessionOutcome::VersionMismatch {
+                target,
+                rp_version: reported.clone(),
+            };
         }
     }
     SessionOutcome::Rejected {
@@ -152,7 +168,10 @@ mod tests {
 
     #[test]
     fn request_format_ps4_10() {
-        let key = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00];
+        let key = [
+            0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
+            0xff, 0x00,
+        ];
         let req = build_request(Target::Ps4_10, "192.168.1.50", 9295, &key).unwrap();
         assert_eq!(
             req,
@@ -170,11 +189,15 @@ mod tests {
 
     #[test]
     fn parse_success() {
-        let raw = b"HTTP/1.1 200 OK\r\nRP-Nonce: AQIDBAUGBwgJCgsMDQ4PEA==\r\nRP-Version: 10.0\r\n\r\n";
+        let raw =
+            b"HTTP/1.1 200 OK\r\nRP-Nonce: AQIDBAUGBwgJCgsMDQ4PEA==\r\nRP-Version: 10.0\r\n\r\n";
         let (http, _) = parse_http(raw).unwrap();
         let resp = parse_response(&http).unwrap();
         assert!(resp.success);
-        assert_eq!(resp.nonce, Some([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]));
+        assert_eq!(
+            resp.nonce,
+            Some([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+        );
         assert!(matches!(
             interpret_response(Target::Ps4_10, &resp),
             SessionOutcome::Accepted { .. }
@@ -190,7 +213,10 @@ mod tests {
         assert_eq!(resp.error_code, RP_APPLICATION_REASON_RP_VERSION);
         assert_eq!(
             interpret_response(Target::Ps4_10, &resp),
-            SessionOutcome::VersionMismatch { target: Target::Ps4_9, rp_version: "9.0".into() }
+            SessionOutcome::VersionMismatch {
+                target: Target::Ps4_9,
+                rp_version: "9.0".into()
+            }
         );
     }
 
@@ -201,7 +227,10 @@ mod tests {
         let resp = parse_response(&http).unwrap();
         assert_eq!(
             interpret_response(Target::Ps4_10, &resp),
-            SessionOutcome::Rejected { reason: RP_APPLICATION_REASON_IN_USE, message: "Remote Play is already in use" }
+            SessionOutcome::Rejected {
+                reason: RP_APPLICATION_REASON_IN_USE,
+                message: "Remote Play is already in use"
+            }
         );
     }
 }
