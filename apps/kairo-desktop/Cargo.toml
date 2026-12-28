@@ -15,5 +15,6 @@ path = "src/main.rs"
 kairo-gpui = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
 env_logger = "0.11"
 log = { workspace = true }

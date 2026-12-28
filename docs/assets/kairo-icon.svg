@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="kbg" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#2A86F0"/>
+      <stop offset="0.55" stop-color="#0B5CC9"/>
+      <stop offset="1" stop-color="#063B92"/>
+    </linearGradient>
+    <radialGradient id="khi" cx="0.22" cy="0.12" r="0.9">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="232" fill="url(#kbg)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="232" fill="url(#khi)"/>
+  <rect x="3" y="3" width="1018" height="1018" rx="229" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="6"/>
+  <path fill="#ffffff" fill-rule="evenodd" d="M10 8.35C9.55 8.35 9.26 7.75 8.2 7.75C7.1 7.75 6.19 8.4 5.77 9.52C5.14 11.2 4.3 13.93 4.3 15.28C4.3 16.68 4.92 17.5 5.92 17.5C6.91 17.5 7.78 16.27 8.78 15.15Q8.91 15 9.12 15H14.88Q15.09 15 15.22 15.15C16.22 16.27 17.09 17.5 18.08 17.5C19.08 17.5 19.7 16.68 19.7 15.28C19.7 13.93 18.86 11.2 18.23 9.52C17.81 8.4 16.9 7.75 15.8 7.75C14.74 7.75 14.45 8.35 14 8.35Z M13.08 9.4L10 12.55H11.65L11.1 14.5L14.15 11.3H12.5Z" transform="translate(17.24 -8.53) scale(41.23)"/>
+</svg>

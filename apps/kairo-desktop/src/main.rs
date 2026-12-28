@@ -9,6 +9,7 @@
 //! current directory.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::{
     App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
@@ -52,6 +53,9 @@ fn main() {
         kairo_gpui::load_fonts(cx);
         let bounds = Bounds::centered(None, size(px(1600.0), px(1000.0)), cx);
         let options = options.clone();
+        let icon = image::load_from_memory(include_bytes!("../assets/icon.png"))
+            .map(|img| Arc::new(img.to_rgba8()))
+            .ok();
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -59,10 +63,11 @@ fn main() {
                     appears_transparent: true,
                     ..Default::default()
                 }),
+                icon,
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title("Remote Play");
+                window.set_window_title("Kairo");
                 cx.new(|cx| PsrpApp::new(window, cx, options.clone()))
             },
         )
