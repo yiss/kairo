@@ -1,5 +1,6 @@
 <div align="center">
-  <img src="docs/assets/kairo-logo.svg" alt="Kairo" width="520" />
+  <img src="docs/assets/kairo-logo.svg" alt="Kairo" width="96" />
+  <h1>Kairo</h1>
 </div>
 
 <p align="center">
