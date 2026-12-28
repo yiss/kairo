@@ -1,6 +1,6 @@
 //! `kairo`: command-line client for PlayStation Remote Play.
 //!
-//! Subcommands: `discover`, `wakeup`, `register`, `probe`, `stream`.
+//! Subcommands: `discover`, `wakeup`, `register`, `probe`, `stream`, `psn`.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use kairo_client::{
     AudioEvent, ConnectConfig, Credentials, Event, ProbeResult, Session, VideoEvent,
 };
@@ -91,9 +91,32 @@ enum Commands {
         #[arg(long)]
         target: Option<String>,
     },
+    /// PlayStation Network remote play (login, devices, streaming).
+    Psn {
+        #[command(subcommand)]
+        command: PsnCommands,
+    },
+    /// Run a mock PS4 console on the standard ports (for demos and UI tests).
+    MockConsole {
+        /// PIN the mock console expects.
+        #[arg(long, default_value = "12345678")]
+        pin: String,
+        /// Number of H.264 test frames to send after connecting.
+        #[arg(long, default_value_t = 300)]
+        frames: usize,
+    },
+    /// Connect to a console and stream video/audio.
+    Stream {
+        #[command(flatten)]
+        args: StreamArgs,
+    },
+}
+
+#[derive(Subcommand)]
+enum PsnCommands {
     /// Log in to PlayStation Network (OAuth redirect URL flow) and save
     /// tokens + the 8-byte PSN account id for PSN remote play.
-    PsnLogin {
+    Login {
         /// Where to save the PSN credentials (tokens, DUID, account id).
         #[arg(long, default_value = "psn.json")]
         save: PathBuf,
@@ -108,96 +131,18 @@ enum Commands {
         redirect: Option<String>,
     },
     /// List PSN consoles available for remote play.
-    PsnDevices {
-        /// PSN credentials file written by `psn-login`.
+    Devices {
+        /// PSN credentials file written by `psn login`.
         #[arg(long, default_value = "psn.json")]
         config: PathBuf,
         /// Console generation: ps5 (default) or ps4.
         #[arg(long, default_value = "ps5")]
         console_type: String,
     },
-    /// Run a mock PS4 console on the standard ports (for demos and UI tests).
-    MockConsole {
-        /// PIN the mock console expects.
-        #[arg(long, default_value = "12345678")]
-        pin: String,
-        /// Number of H.264 test frames to send after connecting.
-        #[arg(long, default_value_t = 300)]
-        frames: usize,
-    },
-    /// Connect to a console and stream video/audio.
+    /// Stream from a PSN console (same options as `kairo stream`; defaults to `--psn-config psn.json`).
     Stream {
-        /// Console address; overrides the value in --config.
-        host: Option<String>,
-        /// Credentials file written by `register --save`.
-        #[arg(long)]
-        config: Option<PathBuf>,
-        /// Registration key as hex (if no --config).
-        #[arg(long)]
-        regist_key: Option<String>,
-        /// Long-term RP-Key ("morning") as hex (if no --config).
-        #[arg(long)]
-        morning: Option<String>,
-        /// Target: ps4, ps5, ps4-8, ps4-9, ps4-10, ps5-1.
-        #[arg(long)]
-        target: Option<String>,
-        /// Resolution: 360p, 540p, 720p, 1080p.
-        #[arg(long, default_value = "1080p")]
-        resolution: String,
-        /// Frame rate: 30 or 60.
-        #[arg(long, default_value_t = 60)]
-        fps: u32,
-        /// Bitrate in kbit/s (default depends on resolution).
-        #[arg(long)]
-        bitrate: Option<u32>,
-        /// Codec: h264 (default) or h265 (PS5 only; decoding not implemented).
-        #[arg(long, default_value = "h264")]
-        codec: String,
-        /// Answer the console's PIN request with this PIN (otherwise prompt).
-        #[arg(long)]
-        pin: Option<String>,
-        /// Stop after this many seconds (0 = until disconnected).
-        #[arg(long, default_value_t = 0)]
-        duration: u64,
-        /// Stop after receiving this many video frames.
-        #[arg(long)]
-        max_frames: Option<u64>,
-        /// Decode video with OpenH264 (otherwise frames are only counted).
-        #[arg(long)]
-        decode: bool,
-        /// Dump received H.264 access units (Annex-B) to this file.
-        #[arg(long)]
-        dump: Option<PathBuf>,
-        /// Seconds between statistics lines.
-        #[arg(long, default_value_t = 1)]
-        stats_interval: u64,
-        /// Do not enable DualSense features.
-        #[arg(long)]
-        no_dualsense: bool,
-        /// Do not enable keyboard support.
-        #[arg(long)]
-        no_keyboard: bool,
-        /// PSN credentials file (psn.json) to connect via PSN remote play.
-        #[arg(long)]
-        psn_config: Option<PathBuf>,
-        /// Console DUID (hex) for PSN remote play (overrides --psn-console lookup).
-        #[arg(long)]
-        duid: Option<String>,
-        /// Select a PSN console by name substring or index from the device list.
-        #[arg(long)]
-        psn_console: Option<String>,
-        /// Send a short PS-button press/release sequence after connecting.
-        #[arg(long, hide = true)]
-        input_test: bool,
-        /// Forward a physical gamepad (gilrs) to the console while streaming.
-        #[arg(long)]
-        gamepad: bool,
-        /// Presentation output resolution for decoded frames: native, 1080p, 1440p, 4k.
-        #[arg(long, default_value = "native")]
-        output: String,
-        /// Frame generation mode for 120 Hz presentation: off, blend, motion.
-        #[arg(long, default_value = "off")]
-        framegen: String,
+        #[command(flatten)]
+        args: StreamArgs,
     },
 }
 
@@ -233,68 +178,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             regist_key,
             target,
         } => cmd_probe(&host, config, regist_key, target),
-        Commands::PsnLogin {
-            save,
-            config,
-            open,
-            redirect,
-        } => cmd_psn_login(save, config, open, redirect),
-        Commands::PsnDevices {
-            config,
-            console_type,
-        } => cmd_psn_devices(config, &console_type),
+        Commands::Psn { command } => match command {
+            PsnCommands::Login {
+                save,
+                config,
+                open,
+                redirect,
+            } => cmd_psn_login(save, config, open, redirect),
+            PsnCommands::Devices {
+                config,
+                console_type,
+            } => cmd_psn_devices(config, &console_type),
+            PsnCommands::Stream { mut args } => {
+                if args.psn_config.is_none() {
+                    args.psn_config = Some(PathBuf::from("psn.json"));
+                }
+                cmd_stream(args)
+            }
+        },
         Commands::MockConsole { pin, frames } => cmd_mock_console(&pin, frames),
-        Commands::Stream {
-            host,
-            config,
-            regist_key,
-            morning,
-            target,
-            resolution,
-            fps,
-            bitrate,
-            codec,
-            pin,
-            duration,
-            max_frames,
-            decode,
-            dump,
-            stats_interval,
-            no_dualsense,
-            no_keyboard,
-            psn_config,
-            duid,
-            psn_console,
-            input_test,
-            gamepad,
-            output,
-            framegen,
-        } => cmd_stream(StreamArgs {
-            host,
-            config,
-            regist_key,
-            morning,
-            target,
-            resolution,
-            fps,
-            bitrate,
-            codec,
-            pin,
-            duration,
-            max_frames,
-            decode,
-            dump,
-            stats_interval,
-            no_dualsense,
-            no_keyboard,
-            psn_config,
-            duid,
-            psn_console,
-            input_test,
-            gamepad,
-            output,
-            framegen,
-        }),
+        Commands::Stream { args } => cmd_stream(args),
     }
 }
 
@@ -655,19 +558,22 @@ fn cmd_psn_login(
     println!("  Saved to:   {}", save.display());
     println!();
     println!("Next steps:");
-    println!("  1. Register the console locally with the 8-digit PIN shown under");
-    println!("     PS5: Settings -> System -> Remote Play -> Link Device");
-    println!("     PS4: Settings -> Remote Play Connection Settings -> Add Device");
+    println!("  1. List your PSN consoles:");
+    println!("     kairo psn devices --config {}", save.display());
+    println!("  2. Stream over PSN (auto-registers the console):");
+    println!("     kairo psn stream --decode");
+    println!("     # or with an explicit credentials file / console:");
+    println!(
+        "     kairo psn stream --psn-config {} --duid <console-duid> --decode",
+        save.display()
+    );
+    println!("  If PSN auto-registration is blocked, pair locally once with the 8-digit");
+    println!("  PIN shown under PS5: Settings -> System -> Remote Play -> Link Device:");
     println!(
         "     kairo register <console-ip> --pin <8 digits> --account-id {} --save kairo.json",
         creds.account_id
     );
-    println!("  2. Connect over the internet with:");
-    println!("     kairo psn-devices --config {}", save.display());
-    println!(
-        "     kairo stream --config kairo.json --psn-config {} --duid <console-duid> --decode",
-        save.display()
-    );
+    println!("     kairo psn stream --config kairo.json --decode");
     Ok(())
 }
 
@@ -705,30 +611,78 @@ fn cmd_psn_devices(config: PathBuf, console_type: &str) -> Result<(), Box<dyn st
     Ok(())
 }
 
+#[derive(Args)]
 struct StreamArgs {
+    /// Console address; overrides the value in --config.
     host: Option<String>,
+    /// Credentials file written by `register --save`.
+    #[arg(long)]
     config: Option<PathBuf>,
+    /// Registration key as hex (if no --config).
+    #[arg(long)]
     regist_key: Option<String>,
+    /// Long-term RP-Key ("morning") as hex (if no --config).
+    #[arg(long)]
     morning: Option<String>,
+    /// Target: ps4, ps5, ps4-8, ps4-9, ps4-10, ps5-1.
+    #[arg(long)]
     target: Option<String>,
+    /// Resolution: 360p, 540p, 720p, 1080p.
+    #[arg(long, default_value = "1080p")]
     resolution: String,
+    /// Frame rate: 30 or 60.
+    #[arg(long, default_value_t = 60)]
     fps: u32,
+    /// Bitrate in kbit/s (default depends on resolution).
+    #[arg(long)]
     bitrate: Option<u32>,
+    /// Codec: h264 (default) or h265 (PS5 only; decoding not implemented).
+    #[arg(long, default_value = "h264")]
     codec: String,
+    /// Answer the console's PIN request with this PIN (otherwise prompt).
+    #[arg(long)]
     pin: Option<String>,
+    /// Stop after this many seconds (0 = until disconnected).
+    #[arg(long, default_value_t = 0)]
     duration: u64,
+    /// Stop after receiving this many video frames.
+    #[arg(long)]
     max_frames: Option<u64>,
+    /// Decode video with OpenH264 (otherwise frames are only counted).
+    #[arg(long)]
     decode: bool,
+    /// Dump received H.264 access units (Annex-B) to this file.
+    #[arg(long)]
     dump: Option<PathBuf>,
+    /// Seconds between statistics lines.
+    #[arg(long, default_value_t = 1)]
     stats_interval: u64,
+    /// Do not enable DualSense features.
+    #[arg(long)]
     no_dualsense: bool,
+    /// Do not enable keyboard support.
+    #[arg(long)]
     no_keyboard: bool,
+    /// PSN credentials file (psn.json) to connect via PSN remote play.
+    #[arg(long)]
     psn_config: Option<PathBuf>,
+    /// Console DUID (hex) for PSN remote play (overrides --psn-console lookup).
+    #[arg(long)]
     duid: Option<String>,
+    /// Select a PSN console by name substring or index from the device list.
+    #[arg(long)]
     psn_console: Option<String>,
+    /// Send a short PS-button press/release sequence after connecting.
+    #[arg(long, hide = true)]
     input_test: bool,
+    /// Forward a physical gamepad (gilrs) to the console while streaming.
+    #[arg(long)]
     gamepad: bool,
+    /// Presentation output resolution for decoded frames: native, 1080p, 1440p, 4k.
+    #[arg(long, default_value = "native")]
     output: String,
+    /// Frame generation mode for 120 Hz presentation: off, blend, motion.
+    #[arg(long, default_value = "off")]
     framegen: String,
 }
 

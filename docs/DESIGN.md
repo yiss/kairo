@@ -29,7 +29,7 @@ All tokens live in `crates/kairo-gpui/src/app.rs` (`mod tokens`).
 | `PILL_BG` / `PILL_BG_HOVER` / `PILL_TEXT` | `#FFFFFF` / `#F2F2F7` / `#000000` | White pill primary buttons |
 | `SUCCESS` / `WARNING` / `DANGER` | `#30D158` / `#FFD60A` / `#FF453A` | Status dot, warning, errors |
 | `DANGER_SOFT` | `#3A1D1B` | Error banner / PIN error row |
-| Touch-overlay glass | SVG assets tinted white (`#FFFFFFF2`) with blue active state (`#9AD2FF`) over layered glow; translucent fill baked into the overlay SVGs | Frosted-glass Zacksly PS5 outline controls on the touch-controller overlay |
+| Touch-overlay glass | SVG assets tinted white at ~30% (`#FFFFFF4D`) with blue active state (`#9AD2FF99`) over layered glow; faint fill baked into the overlay SVGs | Frosted-glass Zacksly PS5 outline controls on the touch-controller overlay |
 
 Only the iOS blue is saturated; everything else is neutral so the video and
 the white pill primary action own the attention.
@@ -97,7 +97,7 @@ are still bundled for the performance HUD and small settings affordances.
   (active slot has a blue border and soft blue fill), 3×4 keypad with blue
   "Clear" link and white "OK" pill, inline error row; keyboard entry works.
 - **PSN Remote Play** (`psn-login.png`): entry from the last-console screen;
-  explains the PSN login + local-registration requirement and offers a white
+  explains the PSN login + console auto-registration flow and offers a white
   "Log in to PSN" pill. Once signed in it lists PSN consoles as white pills
   with Refresh / Switch Account / Back blue links.
 - **PSN login modal** (`psn-login-modal.png`): centered card with the

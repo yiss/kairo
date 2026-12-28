@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/kairo-logo.svg" alt="Kairo" width="520" />
+  <img src="docs/assets/kairo-featured.svg" alt="Kairo — PlayStation Remote Play in Rust" width="100%" />
 </div>
 
 <p align="center">
@@ -16,7 +16,7 @@
 Kairo is a low-latency PS4/PS5 Remote Play client and protocol implementation in Rust. It targets 1080p60 H.264 streaming with optional 4K 120 Hz presentation (upscaling + frame generation), supports LAN and PSN remote play, and includes a `kairo` CLI, a `kairo-desktop` GPUI app styled after the iPad PS Remote Play app, and an in-process mock PS4 for demos and tests.
 
 > [!NOTE]
-> **Verified against a physical PS5 over PSN** (2026-12-27): hole punching, Senkusha, Takion/BANG, 1920×1080 H.264 video (467/467 frames), Opus audio (793/793 frames) and PS-button input. LAN/PS4 paths, audible `cpal` playout, physical gamepads and real-PS5 4K120 are still being validated. See [docs/status.md](docs/status.md) and [docs/device-testing.md](docs/device-testing.md).
+> **Verified against a physical PS5 over PSN** (2026-12-27): hole punching, Senkusha, Takion/BANG, 1920×1080 H.264 video (467/467 frames), Opus audio (793/793 frames) and PS-button input. LAN/PS4 paths, audible `cpal` playout, physical gamepads and real-PS5 4K120 are still being validated. See the [feature status matrix](docs/status.md) and the [device testing guide](docs/device-testing.md).
 
 ## Technology Stack
 
@@ -76,12 +76,14 @@ kairo stream --config kairo.json --decode
 **PSN remote play** (no LAN needed; auto-registers over RUDP):
 
 ```bash
-kairo psn-login --save psn.json --open
-kairo psn-devices --config psn.json
-kairo stream --psn-config psn.json --decode
+kairo psn login --save psn.json --open
+kairo psn devices --config psn.json
+kairo psn stream --decode
+kairo psn stream --duid <console-duid> --decode
+kairo psn stream --psn-console "Living Room" --decode
 ```
 
-In the desktop app use **PSN Remote Play → Log in to PSN**, or pass `--psn-config psn.json [--duid <duid>]`. Stream Settings switches Native / 1440p / 4K 120 Hz, filter, frame generation, HUD and touch overlay; see [docs/DESIGN.md](docs/DESIGN.md).
+`kairo psn stream` defaults to `--psn-config psn.json`. In the desktop app use **PSN Remote Play → Log in to PSN**, or pass `--psn-config psn.json [--duid <duid>]`. Stream Settings switches Native / 1440p / 4K 120 Hz, filter, frame generation, HUD and touch overlay; see [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Project Structure
 

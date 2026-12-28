@@ -79,7 +79,7 @@ CLI drain as fast as frames arrive).
 When `ConnectConfig.psn` is set, the session manager replaces the local TCP
 setup with the PSN remote play flow (`kairo-client::psn_holepunch`):
 
-1. **PSN login** (`kairo psn-login`): open the OAuth URL with a generated
+1. **PSN login** (`kairo psn login`): open the OAuth URL with a generated
    client DUID, paste the redirect URL, exchange the code for access/refresh
    tokens, fetch `user_id` and derive the 8-byte little-endian account id.
 2. **Hole-punch session**: connect the push-notification WebSocket
